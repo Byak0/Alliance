@@ -117,6 +117,26 @@ namespace Alliance.Common.Extensions.CustomScripts.Scripts
 			}
 		}
 
+		/// <summary>
+		/// Remote trigger : fire a random firework and its sound without requiring a player agent.
+		/// </summary>
+		public override void Trigger()
+		{
+			SyncParticle(MBRandom.RandomInt(0, _emitters.Count), MBRandom.RandomInt(0, _particles.Count));
+
+			int randomIndex = MBRandom.RandomInt(0, _sounds.Count);
+			int soundIndex = SoundEvent.GetEventIdFromString(_sounds[randomIndex]);
+			if (soundIndex == -1)
+			{
+				Log("Party hard : Sound " + _sounds[randomIndex] + " not found!", LogLevel.Warning);
+				return;
+			}
+
+			GameNetwork.BeginBroadcastModuleEvent();
+			GameNetwork.WriteMessage(new SyncNativeSound(soundIndex, _soundsDurations[randomIndex]));
+			GameNetwork.EndBroadcastModuleEvent(GameNetwork.EventBroadcastFlags.None);
+		}
+
 		static CS_PartyHard()
 		{
 		}

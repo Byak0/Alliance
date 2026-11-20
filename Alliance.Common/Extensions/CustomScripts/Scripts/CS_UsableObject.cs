@@ -76,6 +76,11 @@ namespace Alliance.Common.Extensions.CustomScripts.Scripts
 		{
 		}
 
+		public virtual void Trigger()
+		{
+			OnUse?.Invoke(null);
+		}
+
 		protected override void OnInit()
 		{
 			base.OnInit();

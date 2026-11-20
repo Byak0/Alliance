@@ -1,7 +1,6 @@
 ﻿using Alliance.Common.Core.Utils;
 using Alliance.Common.Extensions.TroopSpawner.Models;
 using Alliance.Common.Extensions.TroopSpawner.Utilities;
-using Alliance.Common.GameModes.Story;
 using Alliance.Common.GameModes.Story.Actions;
 using Alliance.Common.GameModes.Story.Utilities;
 using Alliance.Common.GameModes.Story.Models;
@@ -110,6 +109,24 @@ namespace Alliance.Server.GameModes.Story.Actions
 						// Calculate random position in the SpawnZone
 						Vec3 randomSpawnPosition = CoreUtils.GetRandomPositionWithinRadius(spawnCenter, spawnRadius, true);
 						MatrixFrame position = new MatrixFrame(Mat3.Identity, randomSpawnPosition);
+						// Optional facing: orient spawned agents toward the given zone (e.g. the enemy spot).
+						if (FaceTowards != null)
+						{
+							Zone faceZoneObj = FaceTowards.Resolve(context);
+							if (faceZoneObj != null)
+							{
+								Vec3 faceCenter = faceZoneObj.ResolveCenter(context);
+								Vec3 direction = faceCenter - randomSpawnPosition;
+								direction.z = 0f;
+								if (direction.LengthSquared > 0.001f)
+								{
+									direction.Normalize();
+									Mat3 rotation = Mat3.CreateMat3WithForward(in direction);
+									rotation.OrthonormalizeAccordingToForwardAndKeepUpAsZAxis();
+									position = new MatrixFrame(rotation, randomSpawnPosition);
+								}
+							}
+						}
 						Agent agent = await SpawnHelper.SpawnBotAsync(team, culture, character, position,
 							selectedFormation: (int)Formation, botDifficulty: difficulty, healthMultiplier: characterToSpawn.HealthMultiplier);
 						if (agent != null)

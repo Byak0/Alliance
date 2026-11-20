@@ -57,7 +57,6 @@ namespace Alliance.Common.Patch
 
 			//TODO : Following 1.2 -> Check if any patch can be removed
 			//patchSuccess &= Patch_MultiplayerTeamSelectComponent.Patch();
-			patchSuccess &= Patch_KeyBinder.Patch();
 			patchSuccess &= Patch_MultiplayerOptionsImmediate.Patch();
 			patchSuccess &= Patch_MultiplayerOptionsInitial.Patch();
 			patchSuccess &= Patch_MultiplayerOptionsDefault.Patch();
@@ -67,8 +66,11 @@ namespace Alliance.Common.Patch
 			patchSuccess &= Patch_MissionPeer.Patch();
 			patchSuccess &= Patch_ActionSetCode.Patch();
 			patchSuccess &= Patch_AgentStatCalculateModel.Patch();
-#if !SERVER && DEBUG
+#if !SERVER
+			patchSuccess &= Patch_KeyBinder.Patch();
+#if DEBUG
 			//patchSuccess &= Patch_WidgetExtensions.Patch();
+#endif
 #endif
 
 			if (patchSuccess) Log(SubModule.ModuleId + " - Patches successful", LogLevel.Information);

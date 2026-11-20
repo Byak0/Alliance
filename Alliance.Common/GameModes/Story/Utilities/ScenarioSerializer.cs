@@ -50,7 +50,7 @@ namespace Alliance.Common.GameModes.Story.Utilities
 		{
 			get
 			{
-				_conditionalActionSerializer ??= SerializeHelper.CreateSerializer(
+				_conditionalActionSerializer ??= CreateSerializer(
 					rootType: typeof(ScriptedEvent),
 					typeof(Condition), typeof(ActionBase), typeof(ProgressElement),
 					typeof(Function), typeof(Zone), typeof(ZoneShape), typeof(ZoneAnchor), typeof(ValueSource<>),

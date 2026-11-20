@@ -1,4 +1,4 @@
-597
+609
 mesh arabian_platform_wooden_c
 mesh archer_target_stick
 mesh arrow_barrel
@@ -403,6 +403,7 @@ mesh wooden_platform_stairs_a
 mesh wrapped_shoes
 prefab Arrows
 prefab Bow
+prefab Deco_wooden_platform_a
 prefab Great Sword
 prefab Spiked_Battle_Axe
 prefab Vlandian Short Sword
@@ -420,6 +421,8 @@ prefab armor_merchant_helmet_c
 prefab armor_merchant_helmet_d
 prefab arrow_barrel
 prefab ballista_b
+prefab ballista_b_spawner
+prefab ballista_cover_defender_b
 prefab barn_fence_a
 prefab barn_fence_b
 prefab barn_fence_c
@@ -437,6 +440,7 @@ prefab castle_plank_ramp_b
 prefab castle_plank_wall_c
 prefab clean
 prefab debris_holder
+prefab deco_stairs_short_a
 prefab desert_bones_a
 prefab desert_bones_b
 prefab desert_bones_c
@@ -521,6 +525,7 @@ prefab siege_barricade_e
 prefab sound
 prefab sound_reverb
 prefab stairs_bo
+prefab stairs_short_a
 prefab state1
 prefab state2
 prefab state3
@@ -551,6 +556,13 @@ prefab vlandian_blade_2_scabbard_2
 prefab vlandian_grip_4
 prefab vlandian_guard_5
 prefab vlandian_pommel_4
+prefab wait_pos_ground
+prefab wooden_platform_2_a
+prefab wooden_platform_2_c
+prefab wooden_platform_2_fence_a
+prefab wooden_platform_2_fence_b
+prefab wooden_platform_2_plank_e
+prefab wooden_platform_2_plank_f_column
 prefab wooden_platform_plank_f_column
 texture cg_50c_5b
 texture desert_floor_a

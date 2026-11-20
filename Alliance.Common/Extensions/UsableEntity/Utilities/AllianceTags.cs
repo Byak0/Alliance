@@ -1,18 +1,10 @@
-﻿using System.Collections.Generic;
-using System.Linq;
-using TaleWorlds.Core;
+﻿using System.Linq;
 using TaleWorlds.Engine;
 
 namespace Alliance.Common.Extensions.UsableEntity.Utilities
 {
 	public static class AllianceTags
 	{
-		public static readonly Dictionary<string, BattleSideEnum> StringToBattleSide = new Dictionary<string, BattleSideEnum>() {
-			{ BattleSideEnum.None.ToString().ToLower(), BattleSideEnum.None },
-			{ BattleSideEnum.Attacker.ToString().ToLower(), BattleSideEnum.Attacker },
-			{ BattleSideEnum.Defender.ToString().ToLower(), BattleSideEnum.Defender }
-		};
-
 		public const string INTERACTIVE_TAG = "al_interactive";
 		public const string ITEM_PREFIX_TAG = "al_item_";
 		public const string NO_HIDE_ON_USE_TAG = "al_no_hide_on_use";

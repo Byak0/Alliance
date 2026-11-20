@@ -34,6 +34,8 @@ namespace Alliance.Common.GameModes.Story.Actions
 		public ValueSource<Zone> SpawnZone = new LiteralValue<Zone>(new Zone());
 		[ConfigProperty(label: "Direction", tooltip: "Direction the characters will move to (only when using an order to move).")]
 		public ValueSource<Zone> Direction = new LiteralValue<Zone>(new Zone());
+		[ConfigProperty(label: "Face towards", tooltip: "Optional zone the spawned characters will face (spawn orientation). Leave empty for the scene default.")]
+		public ValueSource<Zone> FaceTowards;
 		[ConfigProperty(label: "Order", tooltip: "Formation will be given this order.")]
 		public MoveOrderType MoveOrder = MoveOrderType.Charge;
 		[ConfigProperty(label: "Disposition", tooltip: "Formation arrangement like Line, Loose, Shieldwall, etc.")]

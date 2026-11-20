@@ -52,8 +52,6 @@
 		<Exec Command="xcopy &quot;$(TargetDir)0Harmony.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
 		<Exec Command="xcopy &quot;$(TargetDir)BehaviorTrees.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
 		<Exec Command="xcopy &quot;$(TargetDir)BehaviorTreeWrapper.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
-		<Exec Command="xcopy &quot;$(TargetDir)MonoMod.Common.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
-		<Exec Command="xcopy &quot;$(TargetDir)Mono.Cecil.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
 		<Exec Command="xcopy &quot;$(TargetDir)Alliance.Common.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
 		<Exec Command="xcopy &quot;$(TargetDir)NAudio.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />
 		<Exec Command="xcopy &quot;$(TargetDir)NAudio.Asio.dll&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\bin\Win64_Shipping_Server\&quot; /C /I /Y /F" />

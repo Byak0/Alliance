@@ -559,8 +559,7 @@ namespace Alliance.Server.GameModes.Story.Behaviors.SpawningStrategy
 					position = GetFlagLocation(playerTeam);
 					break;
 				case LocationStrategy.Zones:
-					// TODO : correctly assign position to defined zones
-					position = GetFlagLocation(playerTeam) ?? GetTagLocation(playerTeam, hasMount);
+					position = playerTeam != null ? GetZoneSpawnLocation(playerTeam, hasMount) : null;
 					break;
 				//case LocationStrategy.PlayerChoice:
 				//	position = GetPlayerSelectedLocation(peer);
@@ -584,7 +583,7 @@ namespace Alliance.Server.GameModes.Story.Behaviors.SpawningStrategy
 					position = GetFlagLocation(team);
 					break;
 				case LocationStrategy.Zones:
-					position = firstSpawn ? GetTagLocation(team, hasMount) : GetFlagLocation(team);
+					position = GetZoneSpawnLocation(team, hasMount);
 					break;
 				default:
 					position = GetTagLocation(team, hasMount, firstSpawn);
@@ -597,6 +596,35 @@ namespace Alliance.Server.GameModes.Story.Behaviors.SpawningStrategy
 		public virtual MatrixFrame? GetTagLocation(Team team, bool mounted = false, bool initialSpawn = false)
 		{
 			return DefaultSpawnFrameBehavior.GetSpawnFrame(team, mounted, initialSpawn);
+		}
+
+		/// <summary>
+		/// Spawns within one of the team's spawn zones (SpawnLogic Attacker/DefenderSpawnZones),
+		/// facing the first zone of the opposite side so teams spawn facing each other.
+		/// Returns null when no zone is defined or resolvable (caller falls back to its default).
+		/// </summary>
+		public virtual MatrixFrame? GetZoneSpawnLocation(Team team, bool hasMount = false)
+		{
+			List<ValueSource<Zone>> zones = team.Side == BattleSideEnum.Attacker ? SpawnLogic.AttackerSpawnZones : SpawnLogic.DefenderSpawnZones;
+			List<ValueSource<Zone>> enemyZones = team.Side == BattleSideEnum.Attacker ? SpawnLogic.DefenderSpawnZones : SpawnLogic.AttackerSpawnZones;
+			if (zones == null || zones.Count == 0) return null;
+
+			Zone zone = zones[MBRandom.RandomInt(0, zones.Count)].Resolve();
+			if (zone == null) return null;
+
+			Vec3 center = zone.ResolveCenter(null);
+			Vec3 randomPosition = CoreUtils.GetRandomPositionWithinRadius(center, zone.Radius, true);
+
+			// Face the enemy's zone so the teams spawn facing each other.
+			Vec3 facingTarget = enemyZones != null && enemyZones.Count > 0 ? enemyZones[0].Resolve()?.ResolveCenter(null) ?? center : center;
+			Vec3 direction = facingTarget - randomPosition;
+			direction.z = 0f;
+			if (direction.LengthSquared < 0.001f) direction = new Vec3(0f, 1f, 0f);
+			direction.Normalize();
+
+			Mat3 rotation = Mat3.CreateMat3WithForward(in direction);
+			rotation.OrthonormalizeAccordingToForwardAndKeepUpAsZAxis();
+			return new MatrixFrame(rotation, randomPosition);
 		}
 
 		public virtual MatrixFrame? GetFlagLocation(Team team)
