@@ -43,17 +43,17 @@ namespace Alliance.Client.GameModes.Story.ViewModels
 			for (int i = 0; i < data.Elements.Length && i < _objective.Progress.Count; i++)
 			{
 				ref var el = ref data.Elements[i];
-				if (sb.Length > 0) sb.Append("  ");
+				// One progress element per line (role, counters, timer...).
+				if (sb.Length > 0) sb.Append('\n');
 
 				if (el.Type == 0) // TextElement
 				{
 					string template = _objective.Progress[i] is TextElement te
 						? te.Template?.LocalizedText ?? "{0}"
 						: "{0}";
-					if (el.Values != null && el.Values.Length > 0)
+					// Skip elements whose value isn't resolved yet (first syncs can race the variable assignment) - the next sync fills them in.
+					if (el.Values != null && el.Values.Length > 0 && !string.IsNullOrEmpty(Convert.ToString(el.Values[0])))
 						sb.AppendFormat(template, el.Values);
-					else
-						sb.Append(template);
 				}
 				else if (el.Type == 1) // BarElement
 				{

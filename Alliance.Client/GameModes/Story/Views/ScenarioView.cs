@@ -60,6 +60,7 @@ namespace Alliance.Client.GameModes.Story.Views
 
 		private bool _actRevealPending;
 		private float _actRevealTimeElapsed;
+		private bool _actRevealShownThisAct;
 
 		private bool _blackoutVisible;
 		private readonly HashSet<ScreenLayer> _hiddenLayers = new HashSet<ScreenLayer>();
@@ -195,15 +196,27 @@ namespace Alliance.Client.GameModes.Story.Views
 			_dataSource.SetAct(ScenarioPlayer.Instance.CurrentAct);
 			RefreshLivesDisplay();
 			_actRevealPending = false;
+			_actRevealShownThisAct = false;
 		}
 
 		public void ShowSpawnScreen()
 		{
+			// Acts without an intro cinematic reveal their title during the spawn phase, so players read it while spawning.
+			string intro = ScenarioPlayer.Instance.CurrentAct?.SpawnLogic?.IntroCinematicName;
+			if (string.IsNullOrEmpty(intro)) ScheduleActReveal();
 		}
 
 		public void ShowStartScreen()
 		{
 			RefreshLivesDisplay();
+			ScheduleActReveal();
+		}
+
+		private void ScheduleActReveal()
+		{
+			// Only once per act: the spawn phase reveal must not be re-triggered by the InProgress transition.
+			if (_actRevealShownThisAct) return;
+			_actRevealShownThisAct = true;
 			_actRevealPending = true;
 			_actRevealTimeElapsed = 0f;
 		}

@@ -2,8 +2,13 @@
 using Alliance.Common.Extensions.AdvancedCombat.Behaviors;
 using Alliance.Common.Extensions.BuildSystem.Configuration;
 using Alliance.Common.GameModels;
+using Alliance.Common.GameModes.Story;
+using Alliance.Common.GameModes.Story.Scenarios;
+using Alliance.Common.GameModes.Story.Utilities;
 using BehaviorTreeWrapper;
+using System.IO;
 using TaleWorlds.Core;
+using TaleWorlds.ModuleManager;
 using TaleWorlds.MountAndBlade;
 using static Alliance.Common.Utilities.Logger;
 
@@ -22,6 +27,9 @@ namespace Alliance.Common
 
 		protected override void OnBeforeInitialModuleScreenSetAsRoot()
 		{
+			ScenarioSerializer.SerializeScenarioToXML(
+				ExampleScenarios.DemoScenario(), 
+				Path.Combine(ModuleHelper.GetModuleFullPath(CurrentModuleName), ScenarioManager.SCENARIO_FOLDER_NAME, "Demo.xml"));
 		}
 
 		public override void OnGameInitializationFinished(Game game)

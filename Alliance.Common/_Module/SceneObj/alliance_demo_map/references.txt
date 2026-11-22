@@ -1,4 +1,4 @@
-609
+618
 mesh arabian_platform_wooden_c
 mesh archer_target_stick
 mesh arrow_barrel
@@ -608,3 +608,12 @@ texture rock_rubble_b
 texture rock_rubble_n
 texture semi_cloudy_2
 texture sun_core2
+mesh ballista_b_stand
+mesh ballista_a_navel
+mesh ballista_a_body
+mesh icon_camera
+mesh ballista_projectile_a
+mesh ballista_b_projectile_a_pile
+mesh ballista_damaged_part_07
+mesh ballista_damaged_part_06
+mesh ballista_damaged_part_05

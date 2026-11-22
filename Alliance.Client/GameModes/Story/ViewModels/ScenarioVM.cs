@@ -311,6 +311,7 @@ namespace Alliance.Client.GameModes.Story.ViewModels
 			Log("Setting Act in VM : " + act.Name.LocalizedText, LogLevel.Debug);
 			ActTitle = act?.Name.LocalizedText;
 			ActDescription = act?.Description.LocalizedText;
+			_syncedProgress = null;
 			if (Mission.Current.PlayerTeam != null) SetObjectives(act, Mission.Current.PlayerTeam.Side);
 		}
 
@@ -377,8 +378,8 @@ namespace Alliance.Client.GameModes.Story.ViewModels
 			if (_objectives == null || _syncedProgress == null) return;
 			foreach (ObjectiveVM vm in _objectives)
 			{
-				if (vm.Index < _syncedProgress.Length)
-					vm.UpdateFromSync(_syncedProgress[vm.Index]);
+				if (vm.Index >= _syncedProgress.Length) continue;
+				vm.UpdateFromSync(_syncedProgress[vm.Index]);
 			}
 		}
 

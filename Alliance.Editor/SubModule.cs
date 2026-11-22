@@ -54,7 +54,6 @@ namespace Alliance.Editor
 			Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "MaterialDesignThemes.Wpf.dll"));
 			Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "MaterialDesignColors.dll"));
 
-			GenerateScenarioExamples();
 			EditorToolsManager.EditorTools = new EditorTools();
 
 			Log("Alliance.Editor initialized", LogLevel.Debug);
@@ -64,33 +63,7 @@ namespace Alliance.Editor
 		{
 			mission.AddMissionBehavior(new CoreBehavior());
 			mission.AddMissionBehavior(new AdvancedCombatBehavior());
-			// Cinematics in kit test missions: real mission context (camera, agents for staged extras,
-			// debug keys Home/End to play the cinematic's authored/test timelines).
 			mission.AddMissionBehavior(new CinematicView());
-		}
-
-		private void GenerateScenarioExamples()
-		{
-			// Generate example scenario XML files
-			string directoryPath = Path.Combine(ModuleHelper.GetModuleFullPath(Common.SubModule.CurrentModuleName), ScenarioManager.SCENARIO_FOLDER_NAME);
-			if (!Directory.Exists(directoryPath) || Directory.GetFiles(directoryPath).Length == 0)
-			{
-				GenerateExampleScenarioXML(ExampleScenarios.GdCFinal(), directoryPath);
-				GenerateExampleScenarioXML(ExampleScenarios.BFHD(), directoryPath);
-				GenerateExampleScenarioXML(ExampleScenarios.OrgaDefault(), directoryPath);
-				GenerateExampleScenarioXML(ExampleScenarios.GP(), directoryPath);
-			}
-		}
-
-		private void GenerateExampleScenarioXML(Scenario scenario, string directory)
-		{
-			// Clean the scenario name to make it filename-safe (remove illegal characters)
-			string safeScenarioName = string.Join("_", scenario.Name.GetText().Split(Path.GetInvalidFileNameChars()));
-
-			// Construct the full file path
-			string filename = Path.Combine(directory, $"EXAMPLE_{safeScenarioName}_{scenario.Id}.xml");
-
-			ScenarioSerializer.SerializeScenarioToXML(scenario, filename);
 		}
 
 		protected override void OnApplicationTick(float dt)

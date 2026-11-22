@@ -10,6 +10,7 @@ using TaleWorlds.Engine;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
 using static Alliance.Common.Utilities.Logger;
+using static TaleWorlds.MountAndBlade.ArrangementOrder;
 
 namespace Alliance.Common.GameModes.Story.Actions
 {
@@ -17,8 +18,8 @@ namespace Alliance.Common.GameModes.Story.Actions
 	/// Changes the movement order of a side's formation (e.g. release bots held in place during an intro cinematic). Side = NumSides -> applies the order to both teams.
 	/// </summary>
 	[Serializable]
-	[PhrasePreview("{Side}: {MoveOrder} {Formation}")]
-	[PhraseTemplate("{Side}: {MoveOrder} {Formation}")]
+	[PhrasePreview("{Side}: {MoveOrder} {Formation}{?Disposition!=Line: in {Disposition}}")]
+	[PhraseTemplate("{Side}: {MoveOrder} {Formation}", "They take a {Disposition} arrangement")]
 	public class SetFormationOrderAction : ActionBase
 	{
 		[ConfigProperty(label: "Side", tooltip: "Which team's formation receives the order. NumSides = both teams.")]
@@ -29,6 +30,9 @@ namespace Alliance.Common.GameModes.Story.Actions
 
 		[ConfigProperty(label: "Order", tooltip: "Movement order given to the formation.")]
 		public Condition.MoveOrderType MoveOrder = Condition.MoveOrderType.Charge;
+
+		[ConfigProperty(label: "Disposition", tooltip: "Arrangement applied to the formation (Line, ShieldWall, Circle...).")]
+		public ArrangementOrderEnum Disposition = ArrangementOrderEnum.Line;
 
 		[ConfigProperty(label: "Direction", tooltip: "Destination of the move order (only when using an order to move).")]
 		public ValueSource<Zone> Direction;
@@ -94,6 +98,34 @@ namespace Alliance.Common.GameModes.Story.Actions
 					Vec3 randomTargetPosition = CoreUtils.GetRandomPositionWithinRadius(dirCenter, dirRadius, true);
 					WorldPosition target = randomTargetPosition.ToWorldPosition(Mission.Current.Scene);
 					formation.SetMovementOrder(MovementOrder.MovementOrderMove(target));
+					break;
+			}
+
+			switch (Disposition)
+			{
+				case ArrangementOrderEnum.Line:
+					formation.SetArrangementOrder(ArrangementOrderLine);
+					break;
+				case ArrangementOrderEnum.Loose:
+					formation.SetArrangementOrder(ArrangementOrderLoose);
+					break;
+				case ArrangementOrderEnum.ShieldWall:
+					formation.SetArrangementOrder(ArrangementOrderShieldWall);
+					break;
+				case ArrangementOrderEnum.Square:
+					formation.SetArrangementOrder(ArrangementOrderSquare);
+					break;
+				case ArrangementOrderEnum.Scatter:
+					formation.SetArrangementOrder(ArrangementOrderScatter);
+					break;
+				case ArrangementOrderEnum.Circle:
+					formation.SetArrangementOrder(ArrangementOrderCircle);
+					break;
+				case ArrangementOrderEnum.Column:
+					formation.SetArrangementOrder(ArrangementOrderColumn);
+					break;
+				case ArrangementOrderEnum.Skein:
+					formation.SetArrangementOrder(ArrangementOrderSkein);
 					break;
 			}
 		}

@@ -229,4 +229,31 @@ namespace Alliance.Common.GameModes.Story.Functions
 			return a.ResolveCenter(context).Distance(b.ResolveCenter(context));
 		}
 	}
+
+	/// <summary>Returns one of two zones depending on a boolean value (e.g. role-based spawn
+	/// zones: the champions gather at the arena center while the horde pours from the edge).</summary>
+	[Serializable]
+	[PhrasePreview("{Condition} ? {TrueZone} : {FalseZone}")]
+	[PhraseTemplate("{TrueZone} if {Condition}, otherwise {FalseZone}")]
+	public class ConditionalZoneFunction : Function
+	{
+		public override Type ReturnType => typeof(Zone);
+
+		[ConfigProperty(label: "Condition", tooltip: "Boolean value: true returns the first zone, false the second.")]
+		public ValueSource<bool> Condition = new LiteralValue<bool>(false);
+
+		[ConfigProperty(label: "Zone (true)", tooltip: "Zone returned when the condition is true.")]
+		public ValueSource<Zone> TrueZone = new LiteralValue<Zone>(new Zone());
+
+		[ConfigProperty(label: "Zone (false)", tooltip: "Zone returned when the condition is false.")]
+		public ValueSource<Zone> FalseZone = new LiteralValue<Zone>(new Zone());
+
+		public ConditionalZoneFunction() { }
+
+		public override object Evaluate(VariableStore context)
+		{
+			bool condition = Condition?.Resolve(context) ?? false;
+			return (condition ? TrueZone?.Resolve(context) : FalseZone?.Resolve(context)) ?? new Zone();
+		}
+	}
 }

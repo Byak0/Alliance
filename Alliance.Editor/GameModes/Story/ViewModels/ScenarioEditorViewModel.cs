@@ -69,7 +69,7 @@ namespace Alliance.Editor.GameModes.Story.ViewModels
 
 		public ScenarioEditorViewModel()
 		{
-			Scenario = ExampleScenarios.BFHD();
+			Scenario = ExampleScenarios.DemoScenario();
 			ObjectEditorVM = new ObjectEditorViewModel(Scenario, null, this, "Alliance - Scenario Editor");
 			NewCommand = new RelayCommand(NewScenario);
 			LoadCommand = new RelayCommand(LoadScenario);

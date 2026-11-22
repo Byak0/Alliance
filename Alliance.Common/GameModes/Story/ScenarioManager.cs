@@ -69,11 +69,16 @@ namespace Alliance.Common.GameModes.Story
 		/// </summary>
 		public virtual void StartScenario(Scenario scenario, Act act, ActState state = ActState.Invalid)
 		{
+			bool scenarioChanged = CurrentScenario?.Id != scenario?.Id;
+
 			CurrentScenario = scenario;
 			CurrentAct = act;
 			ActState = state;
 			CurrentWinner = BattleSideEnum.None;
-			InitGlobals();
+			if (scenarioChanged)
+			{
+				InitGlobals();
+			}
 			ActionBase.AssignActionIds(act, CurrentActIndex);
 			if (CurrentScenario?.Cinematics != null)
 			{

@@ -21167,27 +21167,279 @@
 		<game_entity prefab="battania_castle_stairs_a_l1">
 			<transform position="745.758, 375.315, 87.788" rotation_euler="0.000, 0.000, -1.180"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="751.892, 359.616, 98.661" rotation_euler="0.000, 0.000, 0.847"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-767.388, 325.241, -98.661" rotation_euler="0.000, 0.000, -0.847"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-767.388, 325.241, -98.661" rotation_euler="0.000, 0.000, -0.847"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-767.388, 325.241, -98.661" rotation_euler="0.000, 0.000, -0.847"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-767.388, 325.241, -98.661" rotation_euler="0.000, 0.000, -0.847"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="751.892, 359.616, 98.661" rotation_euler="0.000, 0.000, 0.847"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_4"/><variable name="DisplayName" value="Demo siege engine demo_siege_4"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="castle_plank_wall_c">
 			<transform position="985.486, 762.799, 81.754" rotation_euler="0.000, 0.000, -1.391"/>
 		</game_entity>
@@ -33914,27 +34166,279 @@
 		<game_entity prefab="wooden_platform_plank_f_column">
 			<transform position="775.866, 979.801, 89.919" rotation_euler="0.000, 0.000, 2.230"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="845.486, 391.773, 99.359" rotation_euler="0.000, 0.000, -0.993"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-133.611, -922.215, -99.359" rotation_euler="0.000, 0.000, 0.993"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-133.611, -922.215, -99.359" rotation_euler="0.000, 0.000, 0.993"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-133.611, -922.215, -99.359" rotation_euler="0.000, 0.000, 0.993"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-133.611, -922.215, -99.359" rotation_euler="0.000, 0.000, 0.993"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="845.486, 391.773, 99.359" rotation_euler="0.000, 0.000, -0.993"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_5"/><variable name="DisplayName" value="Demo siege engine demo_siege_5"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="mat_carpet_i">
 			<transform position="595.485, 603.108, 90.000" rotation_euler="0.000, 0.000, -1.222" scale="0.306, 0.306, 0.306"/>
 		</game_entity>
@@ -34371,27 +34875,279 @@
 		<game_entity prefab="adam_0">
 			<transform position="827.229, 958.922, 90.282" rotation_euler="0.098, -0.028, -2.860"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="847.623, 390.178, 99.342" rotation_euler="0.000, 0.000, -0.498"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-558.294, -747.670, -99.342" rotation_euler="0.000, 0.000, 0.498"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-558.294, -747.670, -99.342" rotation_euler="0.000, 0.000, 0.498"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-558.294, -747.670, -99.342" rotation_euler="0.000, 0.000, 0.498"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-558.294, -747.670, -99.342" rotation_euler="0.000, 0.000, 0.498"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="847.623, 390.178, 99.342" rotation_euler="0.000, 0.000, -0.498"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_6"/><variable name="DisplayName" value="Demo siege engine demo_siege_6"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="adam_0">
 			<transform position="837.141, 1083.464, 85.170" rotation_euler="0.000, 0.000, 0.265"/>
 		</game_entity>
@@ -42560,27 +43316,279 @@
 				</game_entity>
 			</children>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="800.698, 377.194, 98.818" rotation_euler="0.000, 0.000, 0.240"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-867.408, -176.055, -98.818" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-867.408, -176.055, -98.818" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-867.408, -176.055, -98.818" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-867.408, -176.055, -98.818" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="800.698, 377.194, 98.818" rotation_euler="0.000, 0.000, 0.240"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_7"/><variable name="DisplayName" value="Demo siege engine demo_siege_7"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity name="empire_stair_a" old_prefab_name="empire_stair_a" occlusion_body_name="bo_occ_empire_stair_a">
 			<transform position="832.385, 1082.723, 78.341" rotation_euler="0.000, 0.000, 0.117" scale="1.741, 1.267, 1.267"/>
 			<physics shape="bo_empire_stair_a"/>
@@ -101892,27 +102900,279 @@
 		<game_entity prefab="kitchen_chopping_board_b">
 			<transform position="595.926, 603.905, 90.000" rotation_euler="0.000, 0.000, -1.121"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="792.365, 377.318, 93.869" rotation_euler="0.000, 0.000, 0.240"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-859.344, -178.156, -93.869" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-859.344, -178.156, -93.869" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-859.344, -178.156, -93.869" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-859.344, -178.156, -93.869" rotation_euler="0.000, 0.000, -0.240"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="792.365, 377.318, 93.869" rotation_euler="0.000, 0.000, 0.240"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_8"/><variable name="DisplayName" value="Demo siege engine demo_siege_8"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="castle_plank_wall_c">
 			<transform position="875.276, 602.363, 82.784" rotation_euler="0.000, 0.000, -1.337"/>
 		</game_entity>
@@ -103965,27 +105225,279 @@
 		<game_entity prefab="siege_barricade_a">
 			<transform position="807.655, 342.440, 81.016" rotation_euler="0.000, 0.000, -2.837"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="771.490, 371.044, 93.874" rotation_euler="0.000, 0.000, 0.354"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-852.276, -80.598, -93.874" rotation_euler="0.000, 0.000, -0.354"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-852.276, -80.598, -93.874" rotation_euler="0.000, 0.000, -0.354"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-852.276, -80.598, -93.874" rotation_euler="0.000, 0.000, -0.354"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-852.276, -80.598, -93.874" rotation_euler="0.000, 0.000, -0.354"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="771.490, 371.044, 93.874" rotation_euler="0.000, 0.000, 0.354"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_9"/><variable name="DisplayName" value="Demo siege engine demo_siege_9"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="castle_plank_wall_c">
 			<transform position="953.177, 1104.305, 75.576" rotation_euler="0.000, 0.000, 2.987"/>
 		</game_entity>
@@ -104901,11 +106413,11 @@
 								</script>
 							</scripts>
 							<children>
-								<game_entity name="mangonel_b_fire_body" old_prefab_name="mangonel_b_fire_body" mobility="1">
+								<game_entity name="mangonel_b_fire_body" old_prefab_name="mangonel_b_fire_body" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
 									<flags>
 										<flag name="record_to_scene_replay" value="true"/>
 									</flags>
-									<scripts>
+									<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_2"/><variable name="DisplayName" value="Demo siege engine 2"/></variables></script>
 										<script name="FireMangonel">
 											<variables>
 												<variable name="MangonelBodySkeleton" value="mangonel_b_skeleton"/>
@@ -105567,11 +107079,11 @@
 								</script>
 							</scripts>
 							<children>
-								<game_entity name="mangonel_b_fire_body" old_prefab_name="" mobility="1">
+								<game_entity name="mangonel_b_fire_body" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
 									<flags>
 										<flag name="record_to_scene_replay" value="true"/>
 									</flags>
-									<scripts>
+									<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_3"/><variable name="DisplayName" value="Demo siege engine 3"/></variables></script>
 										<script name="FireMangonel">
 											<variables>
 												<variable name="MangonelBodySkeleton" value="mangonel_b_skeleton"/>
@@ -107839,27 +109351,279 @@
 		<game_entity prefab="wooden_platform_plank_f_column">
 			<transform position="883.256, 1123.065, 81.176" rotation_euler="0.000, 0.000, -1.036" scale="1.047, 1.047, 1.047"/>
 		</game_entity>
-		<game_entity prefab="ballista_b">
-			<transform position="821.107, 384.610, 94.232" rotation_euler="0.000, 0.000, 0.247"/>
-			<children>
-				<game_entity _index_="1">
-					<children>
-						<game_entity _index_="0">
-							<transform position="-890.222, -172.180, -94.232" rotation_euler="0.000, 0.000, -0.247"/>
-						</game_entity>
-						<game_entity _index_="1">
-							<transform position="-890.222, -172.180, -94.232" rotation_euler="0.000, 0.000, -0.247"/>
-						</game_entity>
-						<game_entity _index_="3">
-							<transform position="-890.222, -172.180, -94.232" rotation_euler="0.000, 0.000, -0.247"/>
-						</game_entity>
-						<game_entity _index_="4">
-							<transform position="-890.222, -172.180, -94.232" rotation_euler="0.000, 0.000, -0.247"/>
-						</game_entity>
-					</children>
-				</game_entity>
-			</children>
-		</game_entity>
+		<game_entity name="ballista_b" old_prefab_name="" mobility="1"><tags><tag name="demo_siege_engine"/></tags>
+		<flags>
+			<flag name="record_to_scene_replay" value="true"/>
+			<flag name="hide_in_prefab_editors" value="true"/>
+		</flags>
+		<transform position="821.107, 384.610, 94.232" rotation_euler="0.000, 0.000, 0.247"/>
+		<physics override_material="wood"/>
+		<scripts><script name="AL_EntityMarker"><variables><variable name="RefId" value="demo_siege_10"/><variable name="DisplayName" value="Demo siege engine demo_siege_10"/></variables></script>
+			<script name="Ballista">
+				<variables>
+					<variable name="NavelTag" value="BallistaNavel"/>
+					<variable name="BodyTag" value="BallistaBody"/>
+					<variable name="SkeletonTag" value="SkeletonEntity"/>
+					<variable name="AnimationHeightDifference" value="0.000"/>
+					<variable name="IdleActionName" value="act_usage_ballista_idle_defender"/>
+					<variable name="ReloadActionName" value="act_usage_ballista_reload_defender"/>
+					<variable name="PlaceAmmoStartActionName" value="act_usage_ballista_ammo_place_start_defender"/>
+					<variable name="PlaceAmmoEndActionName" value="act_usage_ballista_ammo_place_end_defender"/>
+					<variable name="PickUpAmmoStartActionName" value="act_usage_ballista_ammo_pick_up_start_defender"/>
+					<variable name="PickUpAmmoEndActionName" value="act_usage_ballista_ammo_pick_up_end_defender"/>
+					<variable name="HorizontalDirectionRestriction" value="1.571"/>
+					<variable name="BallistaShootingSpeed" value="170.000"/>
+					<variable name="MissileItemID" value="ballista_projectile"/>
+					<variable name="MultipleProjectileCount" value="5"/>
+					<variable name="Focus" value="Troops"/>
+					<variable name="StartingAmmoCount" value="0"/>
+					<variable name="TopReleaseAngleRestriction" value="0.700"/>
+					<variable name="BottomReleaseAngleRestriction" value="-0.700"/>
+					<variable name="RemoveOnDeployTag" value=""/>
+					<variable name="AddOnDeployTag" value=""/>
+					<variable name="PilotStandingPointTag" value="Pilot"/>
+					<variable name="AmmoPickUpTag" value="ammopickup"/>
+					<variable name="WaitStandingPointTag" value="Wait"/>
+					<variable name="NavMeshPrefabName" value="ballista_a_dnm"/>
+				</variables>
+			</script>
+			<script name="DestructableComponent">
+				<variables>
+					<variable name="DestructionStates" value="destroyed"/>
+					<variable name="DestroyedByStoneOnly" value="false"/>
+					<variable name="CanBeDestroyedInitially" value="false"/>
+					<variable name="MaxHitPoint" value="800.000"/>
+					<variable name="DestroyOnAnyHit" value="false"/>
+					<variable name="PassHitOnToParent" value="false"/>
+					<variable name="ReferenceEntityTag" value=""/>
+					<variable name="HeavyHitParticlesTag" value=""/>
+					<variable name="HeavyHitParticlesThreshold" value="5.000"/>
+					<variable name="ParticleEffectOnDestroy" value=""/>
+					<variable name="SoundEffectOnDestroy" value="event:/mission/siege/ballista/break"/>
+					<variable name="SoundAndParticleEffectHeightOffset" value="0.000"/>
+					<variable name="SoundAndParticleEffectForwardOffset" value="0.000"/>
+					<variable name="BattleSide" value="Defender"/>
+					<variable name="NavMeshPrefabName" value=""/>
+				</variables>
+			</script>
+		</scripts>
+		<children>
+			<game_entity name="clean" old_prefab_name="" mobility="1">
+				<tags>
+					<tag name="operational"/>
+				</tags>
+				<physics shape="bo_ballista_a_stand" override_material="wood_nonstick">
+					<body_flags>
+						<body_flag name="moveable"/>
+					</body_flags>
+				</physics>
+				<components>
+					<meta_mesh_component name="ballista_b_stand"/>
+				</components>
+				<scripts>
+					<script name="SynchedMissionObject">
+						<variables>
+							<variable name="NavMeshPrefabName" value=""/>
+						</variables>
+					</script>
+				</scripts>
+				<children>
+					<game_entity name="navel" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<tags>
+							<tag name="BallistaNavel"/>
+						</tags>
+						<transform position="-0.005, -0.114, 1.046"/>
+						<components>
+							<meta_mesh_component name="ballista_a_navel"/>
+						</components>
+						<scripts>
+							<script name="SynchedMissionObject">
+								<variables>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+						<children>
+							<game_entity name="body" old_prefab_name="" mobility="1">
+								<flags>
+									<flag name="record_to_scene_replay" value="true"/>
+								</flags>
+								<tags>
+									<tag name="BallistaBody"/>
+								</tags>
+								<transform position="0.005, -0.006, 0.266"/>
+								<physics shape="bo_ballista_a_body" override_material="wood_nonstick">
+									<body_flags>
+										<body_flag name="moveable"/>
+									</body_flags>
+								</physics>
+								<skeleton skeleton_model="ballista_skeleton">
+									<components>
+										<meta_mesh_component name="ballista_a_body"/>
+									</components>
+								</skeleton>
+								<scripts>
+									<script name="SynchedMissionObject">
+										<variables>
+											<variable name="NavMeshPrefabName" value=""/>
+										</variables>
+									</script>
+								</scripts>
+								<children>
+									<game_entity name="camera" old_prefab_name="" mobility="1">
+										<visibility_masks>
+											<visibility_mask name="visible_only_when_editing" value="true"/>
+										</visibility_masks>
+										<tags>
+											<tag name="cameraHolder"/>
+										</tags>
+										<transform position="0.000, 0.723, 0.190" rotation_euler="1.484, 0.000, -3.141"/>
+										<components>
+											<meta_mesh_component name="icon_camera"/>
+										</components>
+									</game_entity>
+									<game_entity name="projectile" old_prefab_name="" mobility="1">
+										<flags>
+											<flag name="record_to_scene_replay" value="true"/>
+										</flags>
+										<tags>
+											<tag name="projectile"/>
+											<tag name="ballista_projectile"/>
+										</tags>
+										<transform position="0.000, 0.430, 0.070" rotation_euler="-1.571, 0.000, 3.142"/>
+										<components>
+											<meta_mesh_component name="ballista_projectile_a"/>
+										</components>
+										<scripts>
+											<script name="SynchedMissionObject">
+												<variables>
+													<variable name="NavMeshPrefabName" value=""/>
+												</variables>
+											</script>
+										</scripts>
+									</game_entity>
+									<game_entity name="projectile_leaving_position" old_prefab_name="" mobility="1">
+										<transform position="0.000, 0.420, 0.070" rotation_euler="-1.544, 0.000, 3.141"/>
+									</game_entity>
+								</children>
+							</game_entity>
+						</children>
+					</game_entity>
+					<game_entity name="use_pos" old_prefab_name="" mobility="1">
+						<flags>
+							<flag name="record_to_scene_replay" value="true"/>
+						</flags>
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="Pilot"/>
+							<tag name="reload"/>
+						</tags>
+						<transform position="0.000, 1.390, 0.000" rotation_euler="0.000, 0.000, 3.141"/>
+						<components>
+							<meta_mesh_component name="icon_man"/>
+						</components>
+						<scripts>
+							<script name="StandingPoint">
+								<variables>
+									<variable name="AutoSheathWeapons" value="true"/>
+									<variable name="AutoEquipWeaponsOnUseStopped" value="false"/>
+									<variable name="AutoWieldWeapons" value="false"/>
+									<variable name="TranslateUser" value="true"/>
+									<variable name="HasRecentlyBeenRechecked" value="false"/>
+									<variable name="_useOwnPositionInsteadOfWorldPosition" value="false"/>
+									<variable name="_customPlayerInteractionDistance" value="0.000"/>
+									<variable name="NavMeshPrefabName" value=""/>
+								</variables>
+							</script>
+						</scripts>
+					</game_entity>
+					<game_entity name="projectile_pile" old_prefab_name="" mobility="1">
+						<components>
+							<meta_mesh_component name="ballista_b_projectile_a_pile"/>
+						</components>
+					</game_entity>
+					<game_entity name="targeting_volume" old_prefab_name="" mobility="1">
+						<visibility_masks>
+							<visibility_mask name="visible_only_when_editing" value="true"/>
+						</visibility_masks>
+						<tags>
+							<tag name="targeting_entity"/>
+						</tags>
+						<transform position="0.000, 0.099, 1.178" rotation_euler="0.000, 0.000, 0.000" scale="2.000, 2.000, 2.000"/>
+						<components>
+							<meta_mesh_component name="barrier_sphere">
+								<mesh name="barrier_sphere" material="volume_box"/>
+							</meta_mesh_component>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+			<game_entity name="destroyed" old_prefab_name="" visible="false" mobility="1">
+				<children>
+					<game_entity name="part_06" old_prefab_name="" mobility="1">
+						<transform position="-0.077, -0.023, 0.057"/>
+						<physics shape="bo_ballista_damaged_part_02" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_07"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_07" old_prefab_name="" mobility="1">
+						<transform position="0.001, 0.507, 0.079"/>
+						<physics shape="bo_ballista_damaged_part_01" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_06"/>
+						</components>
+					</game_entity>
+					<game_entity name="particles" old_prefab_name="" mobility="1">
+						<components>
+							<particle_system_instanced_component>
+								<effect_ref base_effect="{A2EFFC00-300A-4A7E-8D4D-A204D4AB7319}"/>
+							</particle_system_instanced_component>
+						</components>
+					</game_entity>
+					<game_entity name="part_05" old_prefab_name="" mobility="1">
+						<transform position="0.277, -0.968, 1.204"/>
+						<physics shape="bo_ballista_damaged_part_05" override_material="wood" mass="10.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_05"/>
+						</components>
+					</game_entity>
+					<game_entity name="part_04" old_prefab_name="" mobility="1">
+						<transform position="0.001, -0.118, 1.317"/>
+						<physics shape="bo_ballista_damaged_part_04" override_material="wood" mass="20.000">
+							<body_flags>
+								<body_flag name="disabled"/>
+								<body_flag name="dynamic"/>
+							</body_flags>
+						</physics>
+						<components>
+							<meta_mesh_component name="ballista_damaged_part_04"/>
+						</components>
+					</game_entity>
+				</children>
+			</game_entity>
+		</children>
+	</game_entity>
 		<game_entity prefab="castle_plank_wall_c">
 			<transform position="981.467, 726.698, 81.432" rotation_euler="0.000, 0.000, 2.905"/>
 		</game_entity>
