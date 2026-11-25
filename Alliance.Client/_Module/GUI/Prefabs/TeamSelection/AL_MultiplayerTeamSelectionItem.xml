@@ -9,10 +9,6 @@
 		<Constant Name="AvatarList.MarginRight" BooleanCheck="*IsAtLeft" OnTrue="0" OnFalse="35" />
 
 		<Constant Name="LockImage.XOffset" BooleanCheck="*IsAtLeft" OnTrue="22" OnFalse="-22" />
-    
-    <Constant Name="TroopPreview1.XOffset" BooleanCheck="*IsAtLeft" OnTrue="-90" OnFalse="90" />
-    <Constant Name="TroopPreview2.XOffset" BooleanCheck="*IsAtLeft" OnTrue="-200" OnFalse="200" />
-    <Constant Name="LeaderPreview.XOffset" BooleanCheck="*IsAtLeft" OnTrue="-150" OnFalse="150" />
 
 		<Constant Name="Banner.HorizontalAlignment" BooleanCheck="*IsAtLeft" OnTrue="Right" OnFalse="Left" />
 		<Constant Name="Banner.Width" BrushName="!BannerBrush" BrushLayer="Default" BrushValueType="Width"/>
@@ -27,9 +23,9 @@
 	<Window>
 		<Widget DoNotAcceptEvents="true" WidthSizePolicy = "CoverChildren" HeightSizePolicy = "CoverChildren" >
 			<Children>
-				
+
 				<NavigationScopeTargeter ScopeID="TeamSelectionItemScope" ScopeParent="..\Button" />
-				<ButtonWidget Id="Button" Command.Click="ExecuteSelectTeam" UpdateChildrenStates="true" DoNotPassEventsToChildren="true" IsDisabled="@IsDisabled" WidthSizePolicy = "Fixed" HeightSizePolicy = "Fixed" SuggestedWidth = "!Banner.Width" SuggestedHeight = "450" MarginTop="80" MarginBottom="60" VerticalAlignment = "Center" HorizontalAlignment = "!Banner.HorizontalAlignment" MarginLeft="!AvatarList.MarginLeft" MarginRight="!AvatarList.MarginRight" GamepadNavigationIndex="0">
+				<ButtonWidget Id="Button" Command.Click="ExecuteSelectTeam" Command.MouseOverBegin="ExecuteHover" Command.MouseOverEnd="ExecuteUnhover" UpdateChildrenStates="true" DoNotPassEventsToChildren="true" IsDisabled="@IsDisabled" WidthSizePolicy = "Fixed" HeightSizePolicy = "Fixed" SuggestedWidth = "!Banner.Width" SuggestedHeight = "450" MarginTop="80" MarginBottom="60" VerticalAlignment = "Center" HorizontalAlignment = "!Banner.HorizontalAlignment" MarginLeft="!AvatarList.MarginLeft" MarginRight="!AvatarList.MarginRight" GamepadNavigationIndex="0">
 					<Children>
 
 						<!-- Attacker / Defender icons when in siege -->
@@ -64,14 +60,8 @@
 										<BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="352" SuggestedHeight="352" Brush="Mission.TakenDamage.Right" Brush.Color="#000000FF" AlphaFactor="1" HorizontalAlignment="Center" VerticalAlignment="Center" PositionYOffset="0" ExtendLeft="20" />
 										<BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="352" SuggestedHeight="352" Brush="Mission.TakenDamage.Top" Brush.Color="#000000FF" AlphaFactor="1" HorizontalAlignment="Center" VerticalAlignment="Center" PositionYOffset="0" ExtendLeft="20"/>
 										<BrushWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="352" SuggestedHeight="352" Brush="Mission.TakenDamage.Bottom" Brush.Color="#000000FF" AlphaFactor="1" HorizontalAlignment="Center" VerticalAlignment="Center" PositionYOffset="0" ExtendLeft="20" />
-										<!-- Leader preview-->
-										<Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent">
-											<Children>
-												<AL_CharacterTableauWidget DataSource="{Troop1Preview}" WidthSizePolicy="Fixed" SuggestedWidth="250" HeightSizePolicy ="Fixed" SuggestedHeight="250" HorizontalAlignment="Center" VerticalAlignment="Center" PositionYOffset="42" PositionXOffset="!TroopPreview1.XOffset" BodyProperties="@BodyProperties" IsFemale="@IsFemale" EquipmentCode="@EquipmentCode" CharStringId="@CharStringId" StanceIndex="@StanceIndex" BannerCodeText="@BannerCodeText" MountCreationKey="@MountCreationKey" ArmorColor1="@ArmorColor1" ArmorColor2="@ArmorColor2" Race="@Race" IdleAction="@IdleAction" IsPlayingCustomAnimations="@IsPlayingCustomAnimations" ShouldLoopCustomAnimation="@ShouldLoopCustomAnimation" CustomAnimationWaitDuration="@CustomAnimationWaitDuration" CustomAnimation="@CustomAnimation" LeftHandWieldedEquipmentIndex="@LeftHandWieldedEquipmentIndex" RightHandWieldedEquipmentIndex="@RightHandWieldedEquipmentIndex" DoNotUseCustomScale="true" />
-												<AL_CharacterTableauWidget DataSource="{Troop2Preview}" WidthSizePolicy="Fixed" SuggestedWidth="220" HeightSizePolicy ="Fixed" SuggestedHeight="220" HorizontalAlignment="Center" VerticalAlignment="Center" PositionYOffset="52" PositionXOffset="!TroopPreview2.XOffset" BodyProperties="@BodyProperties" IsFemale="@IsFemale" EquipmentCode="@EquipmentCode" CharStringId="@CharStringId" StanceIndex="@StanceIndex" BannerCodeText="@BannerCodeText" MountCreationKey="@MountCreationKey" ArmorColor1="@ArmorColor1" ArmorColor2="@ArmorColor2" Race="@Race" IdleAction="@IdleAction" IsPlayingCustomAnimations="@IsPlayingCustomAnimations" ShouldLoopCustomAnimation="@ShouldLoopCustomAnimation" CustomAnimationWaitDuration="@CustomAnimationWaitDuration" CustomAnimation="@CustomAnimation" LeftHandWieldedEquipmentIndex="@LeftHandWieldedEquipmentIndex" RightHandWieldedEquipmentIndex="@RightHandWieldedEquipmentIndex" DoNotUseCustomScale="true" />
-												<AL_CharacterTableauWidget DataSource="{LeaderPreview}" WidthSizePolicy="Fixed" SuggestedWidth="420" HeightSizePolicy ="Fixed" SuggestedHeight="420" HorizontalAlignment="Center" VerticalAlignment="Bottom" PositionYOffset="42" PositionXOffset="!LeaderPreview.XOffset" BodyProperties="@BodyProperties" IsFemale="@IsFemale" EquipmentCode="@EquipmentCode" CharStringId="@CharStringId" StanceIndex="@StanceIndex" BannerCodeText="@BannerCodeText" MountCreationKey="@MountCreationKey" ArmorColor1="@ArmorColor1" ArmorColor2="@ArmorColor2" Race="@Race" IdleAction="@IdleAction" IsPlayingCustomAnimations="@IsPlayingCustomAnimations" ShouldLoopCustomAnimation="@ShouldLoopCustomAnimation" CustomAnimationWaitDuration="@CustomAnimationWaitDuration" CustomAnimation="@CustomAnimation" LeftHandWieldedEquipmentIndex="@LeftHandWieldedEquipmentIndex" RightHandWieldedEquipmentIndex="@RightHandWieldedEquipmentIndex" DoNotUseCustomScale="true" />
-											</Children>
-										</Widget>
+										<!-- Formation preview: one shared tableau rendering the whole team -->
+										<AL_FormationTableauWidget WidthSizePolicy="Fixed" SuggestedWidth="620" HeightSizePolicy="Fixed" SuggestedHeight="520" HorizontalAlignment="Center" VerticalAlignment="Bottom" PositionYOffset="80" IsVisible="@HasFormationPreview" DoNotAcceptEvents="true" CharactersData="@FormationCharactersData" AnimationOverride="@FormationAnimationOverride" />
 										<!-- Culture name -->
 										<Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="200" SuggestedHeight="100" HorizontalAlignment="Center" VerticalAlignment="Top" PositionXOffset="0" PositionYOffset="0" >
 											<Children>

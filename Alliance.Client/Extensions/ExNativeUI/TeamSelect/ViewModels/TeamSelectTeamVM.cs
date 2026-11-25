@@ -1,10 +1,11 @@
 ﻿using Alliance.Common.Core.Configuration.Models;
+using Alliance.Common.Core.Utils;
+using Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview;
 using JetBrains.Annotations;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using TaleWorlds.Core;
-using TaleWorlds.Core.ViewModelCollection;
 using TaleWorlds.Core.ViewModelCollection.ImageIdentifiers;
 using TaleWorlds.Core.ViewModelCollection.Information;
 using TaleWorlds.Library;
@@ -12,12 +13,13 @@ using TaleWorlds.Localization;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.MountAndBlade.Multiplayer.ViewModelCollection;
 using TaleWorlds.ObjectSystem;
+using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Client.Extensions.ExNativeUI.TeamSelect.ViewModels
 {
 	public class TeamSelectTeamVM : ViewModel
 	{
-		private List<string> randomLeaderAnimationsLeft = new List<string>()
+		private static readonly List<string> RandomLeaderAnimationsLeft = new List<string>()
 		{
 			"act_taunt_31",
 			"act_taunt_10",
@@ -25,30 +27,23 @@ namespace Alliance.Client.Extensions.ExNativeUI.TeamSelect.ViewModels
 			"act_taunt_20"
 		};
 
-		private List<string> randomLeaderAnimationsRight = new List<string>()
+		private static readonly List<string> RandomLeaderAnimationsRight = new List<string>()
 		{
 			"act_taunt_31_leftstance",
 			"act_cheering_high_01",
 			"act_arena_winner_1"
 		};
 
-		private List<string> randomTroopAnimationsLeft = new List<string>()
+		private static readonly List<string> HoverAnimations = new List<string>
 		{
 			"act_taunt_cheer_3",
-			"act_taunt_20",
 			"act_cheering_high_01",
+			"act_taunt_20",
 			"act_arena_winner_1",
 			"act_arena_spectator"
 		};
 
-		private List<string> randomTroopAnimationsRight = new List<string>()
-		{
-			"act_taunt_24_leftstance",
-			"act_cheering_low_01",
-			"act_arena_spectator"
-		};
-
-		private const int MaxFriendAvatarCount = 6;
+		private const string UnhoveredAnimation = "act_cheering_low_01";
 
 		public readonly Team Team;
 		public readonly Action<Team> _onSelect;
@@ -74,57 +69,84 @@ namespace Alliance.Client.Extensions.ExNativeUI.TeamSelect.ViewModels
 		private HintViewModel _friendsExtraHint;
 		private Color _cultureColor1;
 		private Color _cultureColor2;
-		private CharacterViewModel _leaderPreview;
-		private CharacterViewModel _troop1Preview;
-		private CharacterViewModel _troop2Preview;
+		private string _formationCharactersData;
+		private bool _hasFormationPreview;
+		private List<AL_FormationTableauData> _formationRow;
+		private string _formationAnimationOverride;
 
+
+		/// <summary>Per-entry action overrides forwarded to the formation tableau (see AL_FormationTableau.SetAnimationOverrides).</summary>
 		[DataSourceProperty]
-		public CharacterViewModel LeaderPreview
+		public string FormationAnimationOverride
 		{
 			get
 			{
-				return _leaderPreview;
+				return _formationAnimationOverride;
 			}
 			set
 			{
-				if (value != _leaderPreview)
+				if (value != _formationAnimationOverride)
 				{
-					_leaderPreview = value;
-					OnPropertyChangedWithValue(value, "LeaderPreview");
+					_formationAnimationOverride = value;
+					OnPropertyChangedWithValue(value, nameof(FormationAnimationOverride));
+				}
+			}
+		}
+
+		public void ExecuteHover()
+		{
+			if (_formationRow == null) return;
+			// A random taunt or cheer per soldier.
+			List<string> actions = new List<string>();
+			for (int i = 0; i < _formationRow.Count; i++)
+			{
+				actions.Add(HoverAnimations[MBRandom.RandomInt(HoverAnimations.Count)]);
+			}
+			FormationAnimationOverride = AL_FormationTableauData.BuildAnimOverrides(actions);
+		}
+
+		public void ExecuteUnhover()
+		{
+			if (_formationRow == null) return;
+			// Everyone switches to the disappointed cheer.
+			List<string> actions = new List<string>();
+			for (int i = 0; i < _formationRow.Count; i++)
+			{
+				actions.Add(UnhoveredAnimation);
+			}
+			FormationAnimationOverride = AL_FormationTableauData.BuildAnimOverrides(actions);
+		}
+
+		[DataSourceProperty]
+		public string FormationCharactersData
+		{
+			get
+			{
+				return _formationCharactersData;
+			}
+			set
+			{
+				if (value != _formationCharactersData)
+				{
+					_formationCharactersData = value;
+					OnPropertyChangedWithValue(value, "FormationCharactersData");
 				}
 			}
 		}
 
 		[DataSourceProperty]
-		public CharacterViewModel Troop1Preview
+		public bool HasFormationPreview
 		{
 			get
 			{
-				return _troop1Preview;
+				return _hasFormationPreview;
 			}
 			set
 			{
-				if (value != _troop1Preview)
+				if (value != _hasFormationPreview)
 				{
-					_troop1Preview = value;
-					OnPropertyChangedWithValue(value, "Troop1Preview");
-				}
-			}
-		}
-
-		[DataSourceProperty]
-		public CharacterViewModel Troop2Preview
-		{
-			get
-			{
-				return _troop2Preview;
-			}
-			set
-			{
-				if (value != _troop2Preview)
-				{
-					_troop2Preview = value;
-					OnPropertyChangedWithValue(value, "Troop2Preview");
+					_hasFormationPreview = value;
+					OnPropertyChangedWithValue(value, "HasFormationPreview");
 				}
 			}
 		}
@@ -429,38 +451,7 @@ namespace Alliance.Client.Extensions.ExNativeUI.TeamSelect.ViewModels
 				uint color2 = useSecondary ? culture.Color : culture.Color2;
 				CultureColor1 = Color.FromUint(color1);
 				CultureColor2 = Color.FromUint(color2);
-				string bannerCodeStr = bannercode;
-
-				// Get the default character for the culture (if any)
-				BasicCharacterObject defaultChar = MBObjectManager.Instance.GetObjectTypeList<BasicCharacterObject>().FirstOrDefault(bco => bco.Culture == culture);
-				defaultChar ??= MBObjectManager.Instance.GetFirstObject<BasicCharacterObject>();
-
-				List<BasicCharacterObject> cultureChars = MBObjectManager.Instance.GetObjectTypeList<BasicCharacterObject>()
-					.Where(bco => bco.Culture == culture)
-					.GroupBy(bco => bco.Level) // Group by level to ensure unique levels
-					.OrderByDescending(group => group.Key) // Order by level descending
-					.SelectMany(group => group.Take(1)) // Take one character per level group
-					.Take(3) // Take the top 3 characters based on level
-					.ToList();
-				BasicCharacterObject leaderChar = cultureChars.ElementAtOrDefault(0) ?? defaultChar;
-				BasicCharacterObject troop1Char = cultureChars.ElementAtOrDefault(2) ?? defaultChar;
-				BasicCharacterObject troop2Char = cultureChars.ElementAtOrDefault(1) ?? defaultChar;
-				LeaderPreview = new CharacterViewModel();
-				Troop1Preview = new CharacterViewModel();
-				Troop2Preview = new CharacterViewModel();
-				string leaderAnimation = IsAttacker ? randomLeaderAnimationsLeft.GetRandomElement() : randomLeaderAnimationsRight.GetRandomElement();
-				string troopAnimation1 = "";
-				string troopAnimation2 = "";
-				List<string> troopAnimations = IsAttacker ? randomTroopAnimationsLeft : randomTroopAnimationsRight;
-				if (troopAnimations.Count > 1)
-				{
-					int index = MBRandom.RandomInt(troopAnimations.Count);
-					troopAnimation1 = troopAnimations[index];
-					troopAnimation2 = troopAnimations[(index + 1) % troopAnimations.Count];
-				}
-				FillCharacterViewModel(LeaderPreview, leaderChar, bannerCodeStr, color1, color2, leaderAnimation, true);
-				FillCharacterViewModel(Troop1Preview, troop1Char, bannerCodeStr, color1, color2, troopAnimation1, false);
-				FillCharacterViewModel(Troop2Preview, troop2Char, bannerCodeStr, color1, color2, troopAnimation2, false);
+				BuildFormationPreview(culture);
 			}
 
 			// Use the culture name instead of Id (we don't need culture id and name is capitalized properly)
@@ -505,29 +496,79 @@ namespace Alliance.Client.Extensions.ExNativeUI.TeamSelect.ViewModels
 			}
 		}
 
-		private void FillCharacterViewModel(CharacterViewModel characterViewModel, BasicCharacterObject leaderChar, string bannerCode, uint color1, uint color2, string animation, bool equipWeapon)
+		/// <summary>
+		/// Builds the team's formation preview rendered by the single shared AL_FormationTableauWidget:
+		/// the culture's highest-level character as the leader in front (playing a random taunt),
+		/// two soldiers flanking behind, and a banner bearer when the culture fields one.
+		/// </summary>
+		private void BuildFormationPreview(BasicCultureObject culture)
 		{
-			Equipment equipment = leaderChar.Equipment.Clone();
-			equipment[EquipmentIndex.Horse] = EquipmentElement.Invalid;
-			if (equipWeapon)
+			try
 			{
-				int slot = 0;
-				for (EquipmentIndex i = EquipmentIndex.WeaponItemBeginSlot; i < EquipmentIndex.NumPrimaryWeaponSlots; i++)
+				// Unique level tiers of the culture's characters, highest level first.
+				List<AllianceData.CharacterDefinition> tiers = AllianceData.Instance.GetCharactersByCulture(culture)
+					.Where(IsDisplayable)
+					.GroupBy(c => c.CharacterObject?.Level ?? 0) // Group by level to ensure unique levels
+					.OrderByDescending(group => group.Key) // Order by level descending
+					.SelectMany(group => group.Take(1)) // Take one character per level group
+					.ToList();
+				if (tiers.Count == 0) return;
+
+				List<AL_FormationTableauData> row = new List<AL_FormationTableauData>
 				{
-					if (equipment?[i].Item?.WeaponComponent != null && (equipment[i].Item.IsCraftedWeapon || equipment[i].Item.IsBannerItem))
-					{
-						slot = (int)i;
-					}
+					// Leader: center, well in front of the row, taunting.
+					new AL_FormationTableauData(tiers[0].Id, 0.5f, depth: 2.4f, animation: (IsAttacker ? RandomLeaderAnimationsLeft : RandomLeaderAnimationsRight).GetRandomElement())
+				};
+				// Soldiers: flanking the center, one row behind the leader.
+				float[] soldierPositions = { 0.28f, 0.72f };
+				for (int i = 0; i < soldierPositions.Length && i + 1 < tiers.Count; i++)
+				{
+					row.Add(new AL_FormationTableauData(tiers[i + 1].Id, soldierPositions[i], depth: 0.5f));
 				}
-				characterViewModel.RightHandWieldedEquipmentIndex = slot;
+				// Banner bearer: center, between the leader and the soldiers, when the culture has one.
+				AL_FormationTableauData bannerBearer = ResolveBannerBearer(culture);
+				if (bannerBearer != null) row.Add(bannerBearer);
+
+				_formationRow = row;
+				FormationCharactersData = AL_FormationTableauData.Build(row);
+				HasFormationPreview = true;
 			}
-			characterViewModel.FillFrom(leaderChar);
-			characterViewModel.SetEquipment(equipment);
-			characterViewModel.ArmorColor1 = color1;
-			characterViewModel.ArmorColor2 = color2;
-			characterViewModel.BannerCodeText = bannerCode;
-			characterViewModel.ExecuteStartCustomAnimation(animation, true, 10);
-			characterViewModel.IdleAction = IsAttacker ? "act_walk_idle_1h" : "act_walk_idle_1h_left_stance";
+			catch (Exception ex)
+			{
+				Log($"TeamSelect: failed to build the formation preview of culture '{culture?.StringId}' ({ex.Message}).", LogLevel.Warning);
+			}
+		}
+
+		/// <summary>Renderable in the formation preview: has catalog equipment rosters, and its first
+		/// roster is not mounted (the preview shows dismounted characters).</summary>
+		private static bool IsDisplayable(AllianceData.CharacterDefinition character)
+		{
+			if (character == null || character.EquipmentRosters.Count == 0) return false;
+			foreach (string itemId in character.SelectRoster(0).Values)
+			{
+				AllianceData.ItemKind kind = AllianceData.Instance.GetItem(itemId)?.Kind ?? AllianceData.ItemKind.Garment;
+				if (kind == AllianceData.ItemKind.Mount || kind == AllianceData.ItemKind.MountHarness) return false;
+			}
+			return true;
+		}
+
+		/// <summary>Row entry of the culture's banner bearer, or null when no troop carries a banner.
+		/// Prefers a catalog character whose default roster carries a banner; falls back to any
+		/// culture troop holding a banner item, dressed via an equipment code.</summary>
+		private static AL_FormationTableauData ResolveBannerBearer(BasicCultureObject culture)
+		{
+			AllianceData.CharacterDefinition catalogBearer = AllianceData.Instance.GetCharactersByCulture(culture)
+				.FirstOrDefault(c => IsDisplayable(c) && HasBannerInRoster(c));
+			if (catalogBearer != null)
+			{
+				return new AL_FormationTableauData(catalogBearer.Id, 0.5f, depth: 1.5f);
+			}
+			return null;
+		}
+
+		private static bool HasBannerInRoster(AllianceData.CharacterDefinition character)
+		{
+			return character.SelectRoster(0).Values.Any(itemId => AllianceData.Instance.GetItem(itemId)?.Kind == AllianceData.ItemKind.Banner);
 		}
 
 		public override void OnFinalize()

@@ -4,9 +4,7 @@ using Alliance.Common.GameModes.Story.Models;
 using Alliance.Common.GameModes.Story.Utilities;
 using System;
 using System.Collections.Generic;
-using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
-using static Alliance.Common.Utilities.Logger;
 using MathF = TaleWorlds.Library.MathF;
 
 namespace Alliance.Common.GameModes.Story.Actions

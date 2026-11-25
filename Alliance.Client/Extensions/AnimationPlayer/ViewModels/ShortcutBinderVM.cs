@@ -1,12 +1,11 @@
 ﻿using Alliance.Common.Extensions.AnimationPlayer.Models;
+using Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview;
+using JetBrains.Annotations;
 using System;
 using System.Collections.Generic;
-using TaleWorlds.Core;
-using TaleWorlds.Core.ViewModelCollection;
 using TaleWorlds.Core.ViewModelCollection.Selector;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
-using TaleWorlds.ObjectSystem;
 
 namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
 {
@@ -21,7 +20,6 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
         private SelectorVM<AnimSeqSelectorItemVM> _animSeqSelector;
         private string _shortcut;
         private int _shortcutIndex;
-        private CharacterViewModel _animationPreview;
 
         /// <summary>
         /// List of custom animations that can be binded.
@@ -83,35 +81,12 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
             }
         }
 
-        [DataSourceProperty]
-        public CharacterViewModel AnimationPreview
-        {
-            get
-            {
-                return _animationPreview;
-            }
-            set
-            {
-                if (value != _animationPreview)
-                {
-                    _animationPreview = value;
-                    OnPropertyChangedWithValue(value, "AnimationPreview");
-                }
-            }
-        }
-
         public ShortcutBinderVM(AnimationVM animationVM, AnimationSet animSet, int shortcutIndex, string shortcut)
         {
             _animationVM = animationVM;
             _animSet = animSet;
             ShortcutIndex = shortcutIndex;
             Shortcut = shortcut;
-
-            // Initialize Animation preview
-            AnimationPreview = new CharacterViewModel();
-            BasicCharacterObject bco = Mission.Current.MainAgent != null ? Mission.Current.MainAgent.Character : MBObjectManager.Instance.GetFirstObject<BasicCharacterObject>();
-            AnimationPreview.FillFrom(bco);
-            if (bco.HasMount()) AnimationPreview.SetEquipment(EquipmentIndex.Horse, EquipmentElement.Invalid);
 
             AnimationSequenceSelector = new SelectorVM<AnimSeqSelectorItemVM>(0, null);
 
@@ -150,6 +125,8 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
         {
             if (animSeq == null) return;
             AnimationUserStore.Instance.BindAnimation(_animSet, ShortcutIndex, Shortcut, animSeq.Index);
+            // The shared formation preview plays this shortcut's animation - refresh its row.
+            _animationVM.RefreshShortcutPreviewRow();
         }
 
         /// <summary>
@@ -172,24 +149,36 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
             }
             AnimationSequenceSelector.Refresh(newList, selectedIndex, null);
             AnimationSequenceSelector.SetOnChangeAction(OnAnimationSequenceBindSelected);
-            PlayAnimationPreview();
         }
 
-        /// <summary>
-        /// Play animation in the CharacterViewModel
-        /// </summary>
-        public void PlayAnimationPreview()
+        public string GetPreviewAnimationName()
         {
-            // TODO : Check if it causes issues
-            // Using ExecuteStartCustomAnimation instead of IdleAction as it allow to loop more animations.
-            // However it may be less stable
-            AnimationPreview.IdleAction = AnimationSequenceSelector.GetCurrentItem()?.AnimationSequence?.Animations[0].Name;
-            //AnimationPreview.ExecuteStartCustomAnimation(AnimationSequenceSelector.GetCurrentItem()?.AnimationSequence?.Animations[0].Name, true, 0);
+            AnimationSequence animSequence = AnimationSequenceSelector.GetCurrentItem()?.AnimationSequence;
+            return animSequence != null && animSequence.Animations.Count > 0 ? animSequence.Animations[0].Name : null;
+        }
+
+        [UsedImplicitly]
+        public void ExecuteHover()
+        {
+            int count = Math.Max(1, _animationVM.ShortcutBinders.Count);
+            AL_FormationTableau.HoveredX = (ShortcutIndex + 0.5f) / count;
+        }
+
+		[UsedImplicitly]
+		public void ExecuteUnhover()
+        {
+            int count = Math.Max(1, _animationVM.ShortcutBinders.Count);
+            float ownX = (ShortcutIndex + 0.5f) / count;
+            if (MathF.Abs(AL_FormationTableau.HoveredX - ownX) < 0.02f)
+            {
+                AL_FormationTableau.HoveredX = -1f;
+            }
         }
 
         /// <summary>
         /// Play animation for real and exit menu.
         /// </summary>
+        [UsedImplicitly]
         public void PlayAnimation()
         {
             AnimationRequestEmitter.Instance.RequestAnimationSequenceForTarget(AnimationSequenceSelector.GetCurrentItem()?.AnimationSequence, Agent.Main);

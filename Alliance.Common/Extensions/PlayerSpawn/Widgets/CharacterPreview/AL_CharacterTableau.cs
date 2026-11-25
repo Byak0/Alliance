@@ -469,8 +469,8 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 				return;
 			}
 
-			_customAnimation = _customAnimationName;
-			_fake.PlayClip(_customAnimationName, loop: false);
+			_customAnimation = AllianceData.Instance.GetAnimationOfActionCompatible(_fake.BodyActionSetId, _customAnimationName) ?? _customAnimationName;
+			_fake.PlayClip(_customAnimation, loop: false);
 			_customAnimationStartScheduled = false;
 			_customAnimationTimer = 0f;
 		}

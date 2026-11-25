@@ -7,6 +7,7 @@ using Alliance.Common.Extensions.PlayerSpawn.Models;
 using Alliance.Common.Extensions.PlayerSpawn.NetworkMessages;
 using Alliance.Common.Extensions.PlayerSpawn.NetworkMessages.FromClient;
 using Alliance.Common.Extensions.PlayerSpawn.Views.Popups;
+using Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview;
 using Alliance.Common.GameModes.Story.Utilities;
 using JetBrains.Annotations;
 using System;
@@ -194,18 +195,11 @@ namespace Alliance.Common.Extensions.PlayerSpawn.ViewModels
 			}
 		}
 
-		/// <summary>"id@x;id@equipmentCode@x..." - character ids with their normalized row position
-		/// (0..1) and, when the character has perk-alternative equipment, its current equipment code.
-		/// Consumed by the shared formation tableau widget (one camera for the whole row).</summary>
+		/// <summary>Row data consumed by the shared formation tableau widget (one camera for the
+		/// whole row) - built with <see cref="AL_FormationTableauData.Build"/>.</summary>
 		[DataSourceProperty]
-		public string FormationTableauCharacters => string.Join(";", Characters.Select(c =>
-		{
-			string x = c.TableauX.ToString("F4", System.Globalization.CultureInfo.InvariantCulture);
-			string equipmentCode = c.CharacterViewModel?.EquipmentCode;
-			return string.IsNullOrEmpty(equipmentCode)
-				? $"{c.AvailableCharacter.CharacterId}@{x}"
-				: $"{c.AvailableCharacter.CharacterId}@{equipmentCode}@{x}";
-		}));
+		public string FormationTableauCharacters => AL_FormationTableauData.Build(Characters.Select(c =>
+			new AL_FormationTableauData(c.AvailableCharacter.CharacterId, c.CharacterViewModel?.EquipmentCode, c.TableauX)));
 
 		/// <summary>Normalized row position of the selected character (-1 when none).</summary>
 		[DataSourceProperty]

@@ -289,7 +289,7 @@ namespace Alliance.Common.Core.Utils
 				{
 					_agentVisualsCount++;
 					TrySetupMountWithAgentVisuals(scene, slotItems, color1, color2);
-					PlayIdle();
+					PlayAgentIdle();
 					if (_registered) _activeAgents.Add(this);
 					return;
 				}
@@ -299,7 +299,7 @@ namespace Alliance.Common.Core.Utils
 			// Simple-skeleton path: a raw skeleton wearing the character's meshes. Relatively cheap, but no facial animations possible.
 			CreateWithSimpleSkeleton(scene, character.SelectResolvedRoster(equipmentSeed), skin, monster, color1, color2, weaponsDrawn);
 			
-			PlayIdle();
+			PlayAgentIdle();
 			
 			if (_registered) _activeAgents.Add(this);
 		}
@@ -1160,6 +1160,9 @@ namespace Alliance.Common.Core.Utils
 		/// seated on it, the body otherwise (unseated preview mounts stand beside the rider).</summary>
 		private GameEntity MoveRoot => _seatedOnMount && _mountEntity != null ? _mountEntity : _body;
 
+		/// <summary>True when the rider has been re-parented onto its mount's seat.</summary>
+		public bool IsSeatedOnMount => _seatedOnMount;
+
 		public void PlayClip(string clipName, float speed = 1f, bool loop = false, float maxStartOffset = MaxClipOffset)
 		{
 			PlayClipOn(_body?.Skeleton, ref _riderLoop, clipName, speed, loop, "", maxStartOffset);
@@ -1205,10 +1208,16 @@ namespace Alliance.Common.Core.Utils
 			return frame;
 		}
 
-		private void PlayIdle()
+		private void PlayAgentIdle()
 		{
 			string clip = _seatedOnMount ? (_mountedClips?.Rider.Idle) : (_bodyClips?.Idle);
 			if (!string.IsNullOrEmpty(clip)) PlayClip(clip, loop: true);
+		}
+
+		public void PlayIdle()
+		{
+			PlayAgentIdle();
+			if (_seatedOnMount) PlayMountIdle();
 		}
 
 		private void PlayMountIdle()
@@ -1330,7 +1339,7 @@ namespace Alliance.Common.Core.Utils
 					if (_movingWithClip)
 					{
 						_movingWithClip = false;
-						PlayIdle();
+						PlayAgentIdle();
 					}
 					if (_mountEntity != null) PlayMountIdle();
 				}

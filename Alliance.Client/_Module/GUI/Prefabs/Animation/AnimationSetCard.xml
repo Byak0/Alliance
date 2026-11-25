@@ -1,14 +1,16 @@
 <Prefab>
 	<Window>
 		<!-- Animation set card -->
-		<Widget WidthSizePolicy="Fixed" SuggestedWidth="400" HeightSizePolicy="Fixed" SuggestedHeight="250" HorizontalAlignment="Center" >
+		<Widget WidthSizePolicy="Fixed" SuggestedWidth="320" HeightSizePolicy="Fixed" SuggestedHeight="110" HorizontalAlignment="Center" >
 			<Children>
-				<ButtonWidget DoNotPassEventsToChildren="true" WidthSizePolicy="Fixed" SuggestedWidth="300" HeightSizePolicy="Fixed" SuggestedHeight="200" HorizontalAlignment="Center" Brush="MPLobby.ClassFilter.ClassTuple.Background" UpdateChildrenStates="true" GamepadNavigationIndex="1" IsSelected="@IsSelected" Command.Click="Select">
+				<ButtonWidget DoNotPassEventsToChildren="true" WidthSizePolicy="Fixed" SuggestedWidth="300" HeightSizePolicy="Fixed" SuggestedHeight="90" VerticalAlignment="Top" HorizontalAlignment="Center" Brush="MPLobby.ClassFilter.ClassTuple.Background" UpdateChildrenStates="true" GamepadNavigationIndex="1" IsSelected="@IsSelected" Command.Click="Select" >
 					<Children>
 						<!-- Set name -->
-						<TextWidget WidthSizePolicy="Fixed" SuggestedWidth="250" HeightSizePolicy="CoverChildren" MarginTop="-5" VerticalAlignment="Center" HorizontalAlignment="Center" Brush="MPIntermission.Voting.Title.Text" Brush.FontColor="#F4E1C4FF" Brush.FontSize="40" Text="@Name" />
+						<TextWidget WidthSizePolicy="Fixed" SuggestedWidth="280" HeightSizePolicy="CoverChildren" VerticalAlignment="Center" HorizontalAlignment="Center" Brush="MPLobby.GameMode.Dropdown.Text" Brush.TextHorizontalAlignment="Center" Brush.FontSize="32" Text="@Name" />
 					</Children>
 				</ButtonWidget>
+				<!-- Frame on the selected set -->
+				<BrushWidget IsVisible="@IsSelected" WidthSizePolicy="Fixed" SuggestedWidth="290" SuggestedHeight="74" VerticalAlignment="Top" HorizontalAlignment="Center" Brush="Frame1.Border" MarginTop="8" IsDisabled="true" />
 			</Children>
 		</Widget>
 	</Window>

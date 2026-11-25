@@ -1,4 +1,4 @@
-#if !SERVER
+﻿#if !SERVER
 using TaleWorlds.Engine.GauntletUI;
 using TaleWorlds.GauntletUI;
 using TaleWorlds.TwoDimension;
@@ -20,17 +20,28 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			_formationTableau = new AL_FormationTableau();
 		}
 
-		/// <summary>"id@x;id@equipmentCode@x..." - character ids with their normalized row position
-		/// (0..1) and an optional equipment code (perk alternatives) overriding the catalog outfit.</summary>
+		/// <summary>Data built by <see cref="AL_FormationTableauData.Build"/> - one entry per
+		/// character: "id[@equipmentCode]@x[|depth[|animation]]" (';' separated, details on
+		/// <see cref="AL_FormationTableauData"/>).</summary>
 		public string CharactersData
 		{
-			set => _formationTableau.SetCharacters(AL_FormationTableau.ParseCharactersData(value));
+			set
+			{
+				_formationTableau.SetCharacters(AL_FormationTableauData.Parse(value));
+			}
 		}
 
 		/// <summary>Normalized row position of the selected character (-1 = none).</summary>
 		public float SelectedX
 		{
 			set => _formationTableau.SetSelected(value);
+		}
+
+		/// <summary>Per-agent action overrides ("action;action;...", or null) - see
+		/// <see cref="AL_FormationTableau.SetAnimationOverrides"/>.</summary>
+		public string AnimationOverride
+		{
+			set => _formationTableau.SetAnimationOverrides(value);
 		}
 
 		protected override Texture OnGetTextureForRender(TwoDimensionContext twoDimensionContext, string name)

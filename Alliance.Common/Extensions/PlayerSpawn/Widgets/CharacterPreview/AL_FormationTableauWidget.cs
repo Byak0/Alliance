@@ -8,8 +8,10 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		/// <summary>
 		/// Single shared preview widget for a formation's character row: one scene, one camera, one
 		/// render for all the characters (the per-character items overlay their own agent).
-		/// Bindings: CharactersData ("id@x;id@equipmentCode@x..." from the spawn menu VM, the code
-		/// being optional per character) and SelectedX.
+		/// Bindings: CharactersData (a row built by <see cref="AL_FormationTableauData.Build"/>,
+		/// see <see cref="AL_FormationTableauData"/> for the format), SelectedX, and
+		/// AnimationOverride (per-entry action overrides, see
+		/// <see cref="AL_FormationTableau.SetAnimationOverrides"/>).
 		/// </summary>
 	public class AL_FormationTableauWidget : TextureWidget
 	{
@@ -49,8 +51,24 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			}
 		}
 
+		[Editor(false)]
+		public string AnimationOverride
+		{
+			get => _animationOverride;
+			set
+			{
+				if (value != _animationOverride)
+				{
+					_animationOverride = value;
+					OnPropertyChanged(value, nameof(AnimationOverride));
+					SetTextureProviderProperty(nameof(AnimationOverride), value);
+				}
+			}
+		}
+
 		private string _charactersData;
 		private float _selectedX = -1f;
+		private string _animationOverride;
 	}
 }
 #endif

@@ -1,5 +1,6 @@
 ﻿using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Extensions.AnimationPlayer.Models;
+using Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -186,6 +187,27 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
             }
         }
 
+        private string _shortcutPreviewRow;
+
+        /// <summary>Row of the shared formation tableau previewing every shortcut's bound animation
+        /// (one scene, one render for the whole row instead of one tableau per shortcut).</summary>
+        [DataSourceProperty]
+        public string ShortcutPreviewRow
+        {
+            get
+            {
+                return _shortcutPreviewRow;
+            }
+            set
+            {
+                if (value != _shortcutPreviewRow)
+                {
+                    _shortcutPreviewRow = value;
+                    OnPropertyChangedWithValue(value, "ShortcutPreviewRow");
+                }
+            }
+        }
+
         [DataSourceProperty]
         public CharacterViewModel AnimationPreview
         {
@@ -301,6 +323,36 @@ namespace Alliance.Client.Extensions.AnimationPlayer.ViewModels
             {
                 shortcutBinder.Refresh(SelectedAnimSet, newList);
             }
+            RefreshShortcutPreviewRow();
+        }
+
+        /// <summary>
+        /// Rebuilds the shared formation preview row: one entry per shortcut binder, evenly spread.
+        /// The character is the player's own, dressed from its equipment (mount stripped, previews are on-foot).
+        /// </summary>
+        public void RefreshShortcutPreviewRow()
+        {
+            BasicCharacterObject previewCharacter = Mission.Current.MainAgent != null ? Mission.Current.MainAgent.Character : MBObjectManager.Instance.GetFirstObject<BasicCharacterObject>();
+            if (previewCharacter == null)
+            {
+                ShortcutPreviewRow = string.Empty;
+                return;
+            }
+
+            Equipment equipment = previewCharacter.Equipment.Clone();
+            equipment[EquipmentIndex.Horse] = EquipmentElement.Invalid;
+
+            List<AL_FormationTableauData> row = new List<AL_FormationTableauData>();
+            int count = Math.Max(1, ShortcutBinders.Count);
+            for (int i = 0; i < ShortcutBinders.Count; i++)
+            {
+                row.Add(new AL_FormationTableauData(
+                    previewCharacter.StringId,
+                    equipment.CalculateEquipmentCode(),
+                    positionX: (i + 0.5f) / count,
+                    animation: ShortcutBinders[i].GetPreviewAnimationName()));
+            }
+            ShortcutPreviewRow = AL_FormationTableauData.Build(row);
         }
 
         /// <summary>

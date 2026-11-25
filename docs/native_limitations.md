@@ -47,9 +47,11 @@ The tableau scene advances its fake skeletons on **every** tableau render. Rende
 tableaus of the same scene in one frame multiplies their animation speed.
 
 - **Symptom**: characters animate N× faster when N tableaus render simultaneously.
-- **Workaround**: exactly one tableau renders per frame — continuous ones (selected preview) take
+- **Workaround**: exactly one tableau renders per frame - continuous ones (selected preview) take
   priority, the others round-robin. Fakes advance with real elapsed time via `FakeAgent.TickOnce`,
-  not with the render rate.
+  not with the render rate. `AL_FormationTableau` instead gives each instance its own dedicated
+  (pooled, never destroyed) scene, so each scene renders exactly once per frame: full framerate
+  and real-time animations on every card, whatever the FPS.
 - **Affected**: `AL_CharacterTableau.ShouldRenderThisFrame()`, `AL_CharacterTableau.OnTick()`.
 - **Status**: `legacy-unverified` — the scheduler exists to bound this; confirm the per-render skeleton advance in decompiled `TableauView`/scene update code.
 
