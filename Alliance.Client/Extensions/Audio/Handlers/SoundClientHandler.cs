@@ -24,7 +24,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing music {message.SoundIndex} with volume {message.Volume} from {message.StartingPoint}", LogLevel.Debug);
 				AudioPlayer.Instance.PlayMainMusic(message.SoundIndex, message.StartingPoint, message.Volume);
 			}
 			catch (Exception ex)
@@ -38,7 +37,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing music {message.SoundIndex} at {message.Position} with volume {message.Volume}", LogLevel.Debug);
 				AudioPlayer.Instance.PlayLocalizedMusic(message.SoundIndex, message.Volume, message.Position, message.MaxHearingDistance, message.StartingPoint, message.MuteMainMusic);
 			}
 			catch (Exception ex)
@@ -52,7 +50,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing audio {message.SoundIndex} with volume {message.Volume}", LogLevel.Debug);
 				AudioPlayer.Instance.Play(message.SoundIndex, message.Volume, message.Stackable);
 			}
 			catch (Exception ex)
@@ -66,7 +63,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing audio {message.SoundIndex} at {message.SoundOrigin} with volume {message.Volume}", LogLevel.Debug);
 				AudioPlayer.Instance.Play(message.SoundIndex, message.Volume, message.Stackable, message.MaxHearingDistance, message.SoundOrigin);
 			}
 			catch (Exception ex)
@@ -80,7 +76,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing sound {message.SoundIndex} at {message.Position} for {message.SoundDuration}", LogLevel.Debug);
 				NativeAudioPlayer.Instance.PlaySound(message.SoundIndex, message.Position, message.SoundDuration);
 			}
 			catch (Exception ex)
@@ -94,7 +89,6 @@ namespace Alliance.Client.Extensions.Audio.Handlers
 		{
 			try
 			{
-				Log($"Alliance - Playing sound {message.SoundIndex} for {message.SoundDuration}", LogLevel.Debug);
 				NativeAudioPlayer.Instance.PlaySound(message.SoundIndex, Vec3.Invalid, message.SoundDuration);
 			}
 			catch (Exception ex)

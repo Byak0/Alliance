@@ -293,10 +293,9 @@ namespace Alliance.Common.Extensions.Audio
 				return;
 			}
 
-			// test
+			// Skip if same audio is already playing
 			if (activeStreams.TryGetValue(audioId, out var readers))
 			{
-				Log($"Sound {fileName} is already playing", LogLevel.Debug);
 				return;
 			}
 
