@@ -1,4 +1,5 @@
 ﻿using Alliance.Common.Core.ExtendedXML.Models;
+using Alliance.Common.Core.Utils;
 using System.Collections.Generic;
 using System.IO;
 using System.Xml;
@@ -75,9 +76,9 @@ namespace Alliance.Common.Core.ExtendedXML
 
 		public static void LoadXML(string xmlType)
 		{
-			if (XmlResource.XmlInformationList.Exists(xmlInfo => xmlInfo.Id == xmlType))
+			XmlDocument xmlDocument = AllianceData.GetMergedXmlForManagedSafe(xmlType, skipValidation: true);
+			if (xmlDocument != null)
 			{
-				XmlDocument xmlDocument = MBObjectManager.GetMergedXmlForManaged(xmlType, true);
 				MBObjectManager.Instance.LoadXml(xmlDocument);
 			}
 		}

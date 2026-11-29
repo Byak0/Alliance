@@ -15,6 +15,7 @@ namespace Alliance.Editor.Patch
 			bool patchSuccess = true;
 
 			patchSuccess &= Patch_CustomBattleData.Patch();
+			patchSuccess &= Patch_CustomGameXmls.Patch();
 			patchSuccess &= Patch_BannerlordConfig.Patch();
 			patchSuccess &= Patch_LessUselessErrors.Patch();
 			patchSuccess &= Patch_BodyGeneratorView.Patch();

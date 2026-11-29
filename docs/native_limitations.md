@@ -146,6 +146,49 @@ has no audible effect.
 - **Affected**: `Alliance.Common/Extensions/Audio/NativeAudioPlayer.cs`.
 - **Status**: `legacy-unverified` — single observation; confirm against decompiled FMOD binding.
 
+### managed-xml-loading
+How native managed-XML loading works, and the three pitfalls around it.
+
+**Mechanism** (decompiled `MBObjectManager` — `LoadXml` / `GetMergedXmlForManaged`):
+
+1. Each module declares its files in `SubModule.xml`: `<XmlName id="BasicCultures" path="Cultures/..."/>`.
+2. `ObjectManager.LoadXML("BasicCultures")` merges the files declared under that id by all
+   **active** modules into one document (the root element comes from the files).
+3. `LoadXml(doc)` routes the document to the record whose **list name matches the document root**
+   and deserializes its children as that record's element name. Child element names play no part
+   in the routing.
+
+**Pitfall 1 — undeclared id = native assert popup.** `CreateMergedXmlFile` asserts
+("toMergedLists must not be empty") when no **active** module declares the id.
+Workaround: `AllianceData.IsManagedXmlAvailable(id)` + `AllianceData.GetMergedXmlForManagedSafe`
+(return null instead of asserting).
+
+**Pitfall 2 — parallel records = presumed null objects.** `RegisterType<T>` never merges with an
+existing record: every XML reference resolves against the **first** record whose element name
+matches — even if the object lives in a second record — creating *presumed* (uninitialized)
+objects there, later culled by `UnregisterNonReadyObjects` with the RGL warning "Null Object
+References Found in ListName: …".
+Workaround: never register a parallel record for an already-registered type — load into the
+existing record instead.
+
+**Pitfall 3 — kit games load SP roots only.** `EditorGame` (scene editor) and `CustomGame`
+(kit custom battle) register cultures as `"Culture"`/`"SPCultures"` and characters as
+`"NPCCharacter"`/`"NPCCharacters"`, and only load `Items`, `EquipmentRosters`, `NPCCharacters`,
+`SPCultures` — MP-format content (`BasicCultures`/`MPCharacters`, cf. `Alliance.SP`'s
+SubModule.xml) matches no record and loads silently nothing (see Mechanism).
+Workaround: `Patch_CustomGameXmls` postfixes `LoadCustomGameXmls` on both game types and loads
+the MP lists re-rooted to the SP records via `AllianceData.LoadMergedXmlAs` (rename root +
+`LoadXml`).
+
+Rejected alternatives: a parallel `BasicCultures` record (Pitfall 2); duplicate SP-rooted XML
+copies per content module (duplicated content).
+
+- **Affected**: `AllianceData.LoadMergedXmlAs/IsManagedXmlAvailable/GetMergedXmlForManagedSafe`,
+  `Factions.RefreshAvailablecultures`, `ExtendedXMLLoader.LoadXML`,
+  `Alliance.Editor/Patch/HarmonyPatch/Patch_CustomGameXmls.cs`.
+- **Status**: `verified` (decompiled `MBObjectManager`, `EditorGame`, CustomBattle `CustomGame`;
+  popups observed in the kit CB launch).
+
 ---
 
 ## B. Native behaviors we rely on (documented, no workaround)

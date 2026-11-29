@@ -30,8 +30,20 @@ namespace Alliance.Common.Core.Utils
 			}
 			if (!MBObjectManager.Instance.HasType(typeof(BasicCultureObject)))
 			{
+				// No game registered a culture list yet (outside of a game): create the MP one and load the module cultures into it.
 				MBObjectManager.Instance.RegisterType<BasicCultureObject>("Culture", "BasicCultures", 17U, true, false);
 				MBObjectManager.Instance.LoadXML("BasicCultures", true, "", false);
+			}
+			else if (!MBObjectManager.Instance.GetObjectTypeList<BasicCultureObject>().Any())
+			{
+				// BasicCultureObject record exists but is empty, so try manually loading the BasicCultures XML.
+				MBObjectManager.Instance.LoadXML("BasicCultures", true, "", false);
+				if (!MBObjectManager.Instance.GetObjectTypeList<BasicCultureObject>().Any())
+				{
+					// If still empty, try loading BasicCultures as SPCultures.
+					// (workaround for the kit's limitation of only loading SP roots, see docs/native_limitations.md#managed-xml-loading)
+					AllianceData.LoadMergedXmlAs("BasicCultures", "SPCultures");
+				}
 			}
 
 			// Refresh the list of available cultures

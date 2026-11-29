@@ -771,7 +771,7 @@ namespace Alliance.Common.Core.Utils
 				{
 					MBObjectManager.Instance.RegisterType<MultiplayerClassDivisions.MPHeroClass>("MPClassDivision", "MPClassDivisions", 45U, true, false);
 				}
-				XmlDocument mpClassDivisionsXml = MBObjectManager.GetMergedXmlForManaged("MPClassDivisions", false);
+				XmlDocument mpClassDivisionsXml = GetMergedXmlForManagedSafe("MPClassDivisions");
 				if (mpClassDivisionsXml == null)
 				{
 					Log("[AllianceData] MPClassDivisions XML not found - characters get no class types.", LogLevel.Warning);
@@ -827,15 +827,42 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		/// <summary>
-		/// Returns the merged XML the game's own loading pipeline would read for a managed type (in all active modules files).
-		/// Null when the type is not declared by any active module.
-		/// </summary>
-		private static XmlDocument GetMergedXml(string managedTypeId)
+		/// <summary>True when the managed XML id is declared by at least one ACTIVE module.
+		/// Workaround for pitfall 1 of managed-xml-loading (see docs/native_limitations.md):
+		/// without this guard, GetMergedXml on an undeclared id throws the native assert "toMergedLists must not be empty".</summary>
+		public static bool IsManagedXmlAvailable(string managedTypeId)
 		{
 			try
 			{
-				XmlDocument xml = MBObjectManager.GetMergedXmlForManaged(managedTypeId, false);
+				foreach (MbObjectXmlInformation xmlInformation in XmlResource.XmlInformationList)
+				{
+					if (xmlInformation.Id == managedTypeId && ModuleHelper.IsModuleActive(xmlInformation.ModuleName))
+					{
+						return true;
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Log($"[AllianceData] XML availability check for '{managedTypeId}' failed ({ex.Message}).", LogLevel.Warning);
+			}
+			return false;
+		}
+
+		/// <summary>
+		/// Try to return the merged XML for a managed type.
+		/// Returns null when the type is not declared by any ACTIVE module.
+		/// </summary>
+		public static XmlDocument GetMergedXmlForManagedSafe(string managedTypeId, bool skipValidation = false)
+		{
+			try
+			{
+				if (!IsManagedXmlAvailable(managedTypeId))
+				{
+					Log($"[AllianceData] Managed XML '{managedTypeId}' is not provided by any active module - skipped.", LogLevel.Debug);
+					return null;
+				}
+				XmlDocument xml = MBObjectManager.GetMergedXmlForManaged(managedTypeId, skipValidation);
 				if (xml?.DocumentElement != null) return xml;
 			}
 			catch (Exception ex)
@@ -845,9 +872,42 @@ namespace Alliance.Common.Core.Utils
 			return null;
 		}
 
+		/// <summary>
+		/// Loads an XML list under a different root than the one its files declare.
+		/// Example: our modules declare cultures in files under the "BasicCultures" root (MP-style).
+		/// Native Modding Kit/SP instead read and load cultures using the "SPCultures" root.
+		/// The native loader can only fill using a single root name, so it would ignore our cultures.
+		/// This method modifies the root of the "sourceListId" XML to match the one from the "targetListId",
+		/// merges them and loads the result - letting us reuse MP-declared XMLs in the modding kit without maintaining SP copies of them.
+		/// Returns false when nothing was loaded: no active module declares the source list, or no game registered the target list.
+		/// </summary>
+		public static bool LoadMergedXmlAs(string sourceListId, string targetListId)
+		{
+			if (MBObjectManager.Instance == null || !IsManagedXmlAvailable(sourceListId))
+			{
+				Log($"[AllianceData] LoadMergedXmlAs: nothing loaded - no object manager or no active module declares '{sourceListId}'.", LogLevel.Warning);
+				return false;
+			}
+
+			// skipValidation: skip XSD validation of the merged document - acceptable here since
+			// the same files are validated in normal game launches (this path is for kit games).
+			XmlDocument merged = MBObjectManager.GetMergedXmlForManaged(sourceListId, skipValidation: true, ignoreGameTypeInclusionCheck: true, gameType: "");
+			if (merged?.DocumentElement == null || !merged.DocumentElement.HasChildNodes)
+			{
+				Log($"[AllianceData] LoadMergedXmlAs: merged XML for '{sourceListId}' is empty - nothing loaded.", LogLevel.Warning);
+				return false;
+			}
+
+			XmlDocument retargeted = new XmlDocument();
+			retargeted.AppendChild(retargeted.CreateElement(targetListId));
+			retargeted.DocumentElement.InnerXml = merged.DocumentElement.InnerXml;
+			MBObjectManager.Instance.LoadXml(retargeted);
+			return true;
+		}
+
 		private void LoadCharacters(string managedTypeId)
 		{
-			XmlDocument xml = GetMergedXml(managedTypeId);
+			XmlDocument xml = GetMergedXmlForManagedSafe(managedTypeId);
 			if (xml == null) return;
 			bool multiplayer = string.Equals(managedTypeId, "MPCharacters", StringComparison.OrdinalIgnoreCase);
 			foreach (XmlNode node in xml.SelectNodes("//NPCCharacter"))
@@ -863,7 +923,7 @@ namespace Alliance.Common.Core.Utils
 
 		private void LoadItems(string managedTypeId)
 		{
-			XmlDocument xml = GetMergedXml(managedTypeId);
+			XmlDocument xml = GetMergedXmlForManagedSafe(managedTypeId);
 			if (xml == null) return;
 			// Crafted weapons live in <CraftedItem> nodes (piece-composed, no authored mesh).
 			foreach (XmlNode node in xml.SelectNodes("//Item | //CraftedItem"))

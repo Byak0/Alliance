@@ -11,7 +11,6 @@ using Alliance.Editor.GameModes.Story.ViewModels;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Core.Utils;
 using TaleWorlds.Core;
-using TaleWorlds.ObjectSystem;
 using Alliance.Editor.GameModes.Story.Views;
 using Alliance.Editor.Patch.HarmonyPatch;
 using System;
@@ -96,12 +95,9 @@ namespace Alliance.Editor.GameModes.Story.Utilities
 				AnimationSystem.Instance.Init();
 				try
 				{
-					// Editor only loads SPCharacters and SPCultures, we add the MP ones
-					if (!MBObjectManager.Instance.HasType(typeof(BasicCharacterObject)))
-						MBObjectManager.Instance.RegisterType<BasicCharacterObject>("NPCCharacter", "MPCharacters", 43U, true, false);
-					MBObjectManager.Instance.RegisterType<BasicCultureObject>("Culture", "BasicCultures", 17U, true, false);
-					MBObjectManager.Instance.LoadXML("BasicCultures", true, "", false);
-					Game.Current?.ObjectManager?.LoadXML("MPCharacters");
+					// MP lists are already merged into the SP records by Patch_CustomGameXmls
+					// (workaround: pitfall 3 of managed-xml-loading, docs/native_limitations.md).
+					// Do NOT register parallel records here (pitfall 2) - just refresh the culture lists.
 					Factions.Instance.RefreshAvailablecultures();
 					Log("MPCharacters loaded.", LogLevel.Debug);
 				}
