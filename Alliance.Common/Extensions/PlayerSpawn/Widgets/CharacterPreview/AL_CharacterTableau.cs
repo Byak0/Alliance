@@ -17,28 +17,19 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 {
 	/// <summary>
 	/// Renders a live 3D character preview into a tableau texture. The dressed body is a
-	/// <see cref="FakeAgent"/> (single dressing pipeline shared with cinematics/editor, native
-	/// AgentVisuals when available, cheap raw skeleton otherwise), spawned into the shared
-	/// <see cref="ALCharacterTableauSceneCache"/> scene.
+	/// <see cref="FakeAgent"/> (native AgentVisuals when available, cheap raw skeleton otherwise),
+	/// spawned into this instance's own scene (one scene per preview, like the native previews and AL_FormationTableau).
 	///
-	/// Rendering is scheduled: tableaus flagged as continuous (e.g. the selected menu item) render
-	/// every frame, the others take turns so that at most one non-continuous tableau renders per
-	/// frame. Animations are driven manually through <see cref="FakeAgent.TickOnce"/> with real
-	/// elapsed time, so sharing one scene no longer speeds animations up.
+	/// Every tableau renders its own scene every frame (native CharacterTableau behavior);
+	/// animations are driven manually through <see cref="FakeAgent.TickOnce"/> with real
+	/// elapsed time, independent of the render rate.
 	/// </summary>
 	public class AL_CharacterTableau
 	{
-		// Render scheduling (shared across all instances)
-		// Two tableau ticks less than this apart are considered part of the same rendered frame.
-		private static readonly TimeSpan FrameGateInterval = TimeSpan.FromMilliseconds(4);
-		private static readonly List<AL_CharacterTableau> _instances = new List<AL_CharacterTableau>();
-		private static DateTime _lastFrameUtc = DateTime.MinValue;
-		private static int _rrCursor;
-		private static AL_CharacterTableau _rrCurrent;
 		private static int _lastTableauIndex;
 
-		// Scene slot (assigned by ALCharacterTableauSceneCache)
-		private int _slotIndex;
+		// Scene rental from AL_CharacterTableauSceneCache - one scene per tableau.
+		private AL_CharacterTableauSceneCache.SceneRental _sceneRental;
 		private MatrixFrame _characterSpawnPoint;
 		private MatrixFrame _mountSpawnPoint;
 		private MatrixFrame _bannerSpawnPoint;
@@ -85,7 +76,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 		// Scene & texture resources
 		private Scene _tableauScene;
-		private MBAgentRendererSceneController _agentRendererSceneController;
 		private Camera _continuousRenderCamera;
 		private TableauView View => Texture?.TableauView;
 
@@ -97,13 +87,11 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		private int _tableauSizeX;
 		private int _tableauSizeY;
 		private float _cameraRatio;
-		private float _delaySinceLastUpdate;
 
 		// State flags
 		private bool _isEnabled;
 		private bool _isFinalized;
 		private bool _isRotatingCharacter;
-		private bool _forceRenderOnce;
 
 		public Texture Texture { get; private set; }
 
@@ -113,34 +101,19 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 		public float CustomAnimationWaitDuration { get; set; }
 
-		/// <summary>When true (default) the tableau renders every frame. When false it shares the
-		/// frame's render budget with the other non-continuous tableaus (round-robin) - bind it to
-		/// the item selection so only the selected preview animates smoothly.</summary>
-		public bool Continuous { get; set; } = true;
-
 		public AL_CharacterTableau()
 		{
 			SetEnabled(enabled: true);
 			FirstTimeInit();
-			_instances.Add(this);
 		}
 
 		public void OnTick(float dt)
 		{
 			if (_isFinalized) return;
 
-			// The provider ticks once per rendered UI frame - multiple instances ticking within the
-			// same frame are gated so only the scheduled ones actually render.
-			bool shouldRender = ShouldRenderThisFrame();
+			// The fake advances with real elapsed time.
+			float elapsed = dt;
 
-			_delaySinceLastUpdate += dt;
-			if (!shouldRender) return;
-
-			// The fake advances with the real time elapsed since its last rendered tick, not with
-			// the render rate.
-			float elapsed = _delaySinceLastUpdate;
-			_delaySinceLastUpdate = 0f;
-						
 			if (_isVisualsDirty || _fake == null)
 			{
 				RebuildFake();
@@ -208,38 +181,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			}
 		}
 
-		/// <summary>True when this tableau may render this frame: continuous tableaus always,
-		/// the others one at a time (round-robin) so the shared scene renders at a bounded rate.
-		/// Exactly one tableau renders per frame - see docs/native_limitations.md#tableau-skeleton-advance-per-render.</summary>
-		private bool ShouldRenderThisFrame()
-		{
-			if (_forceRenderOnce)
-			{
-				_forceRenderOnce = false;
-				return true;
-			}
-
-			if (DateTime.UtcNow - _lastFrameUtc > FrameGateInterval)
-			{
-				_lastFrameUtc = DateTime.UtcNow;
-				_rrCurrent = null;
-				for (int pass = 0; pass < 2 && _rrCurrent == null; pass++)
-				{
-					for (int probe = 0; probe < _instances.Count; probe++)
-					{
-						AL_CharacterTableau candidate = _instances[(_rrCursor + probe) % _instances.Count];
-						if (candidate != null && candidate._isEnabled && (pass == 0 ? candidate.Continuous : true))
-						{
-							_rrCurrent = candidate;
-							_rrCursor = (_rrCursor + probe + 1) % _instances.Count;
-							break;
-						}
-					}
-				}
-			}
-			return _rrCurrent == this;
-		}
-
 		public float GetCustomAnimationProgressRatio()
 		{
 			if (_customAnimation == null) return -1f;
@@ -294,7 +235,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 			View.SetCamera(_continuousRenderCamera);
 			View.SetScene(_tableauScene);
-			_forceRenderOnce = true;
 		}
 
 		public void SetCharStringID(string charStringId)
@@ -310,8 +250,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		public void OnFinalize()
 		{
 			_isFinalized = true;
-			_instances.Remove(this);
-			if (_rrCurrent == this) _rrCurrent = null;
 
 			_fake?.Despawn();
 			_fake = null;
@@ -332,23 +270,13 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 					_bannerEntity = null;
 				}
 
-				if (_agentRendererSceneController != null)
-				{
-					view?.SetEnable(value: false);
-					view?.AddClearTask();
-					MBAgentRendererSceneController.DestructAgentRendererSceneController(_tableauScene, _agentRendererSceneController, deleteThisFrame: false);
-					_agentRendererSceneController = null;
-					_tableauScene.ManualInvalidate();
-					_tableauScene = null;
-				}
-				else
-				{
-					view?.AddClearTask(clearOnlySceneview: true);
-					_tableauScene = null;
-				}
+				// We don't need the scene anymore, return it to pool for reuse.
+				view?.AddClearTask(clearOnlySceneview: true);
+				AL_CharacterTableauSceneCache.ReturnScene(_sceneRental);
+				_sceneRental = null;
+				_tableauScene = null;
 			}
 
-			ALCharacterTableauSceneCache.ReleaseSlot(_slotIndex);
 			SetEnabled(false);
 
 			Texture?.Release();
@@ -543,7 +471,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		private void RebuildFake()
 		{
 			DestroyFake();
-			ForceRenderOnce();
 
 			if (_tableauScene == null || string.IsNullOrEmpty(_charStringId)) return;
 
@@ -632,11 +559,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			entity.SetGlobalFrame(frame);
 		}
 
-		private void ForceRenderOnce()
-		{
-			_forceRenderOnce = true;
-		}
-
 		private void FirstTimeInit()
 		{
 			if (_continuousRenderCamera == null)
@@ -646,18 +568,13 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 			if (_tableauScene == null)
 			{
-				ALCharacterTableauSceneCache.Initialize();
-				var slot = ALCharacterTableauSceneCache.AcquireSlot();
-
-				_slotIndex = slot.Index;
-				_tableauScene = ALCharacterTableauSceneCache.GetScene();
-
-				_characterSpawnPoint = slot.CharacterFrame;
-				_mountSpawnPoint = slot.MountFrame;
-				_bannerSpawnPoint = slot.BannerFrame;
-				_bannerSpawnPoint.Strafe(-1f);
-				_initialCamPos = slot.CameraFrame;
-				_camPos = slot.CameraFrame;
+				// Rent a scene from the pool - one scene per tableau
+				_sceneRental = AL_CharacterTableauSceneCache.AcquireInventoryScene();
+				_tableauScene = _sceneRental.Scene;
+				_camPos = (_initialCamPos = _sceneRental.CameraFrame);
+				_mountSpawnPoint = _sceneRental.MountFrame;
+				_bannerSpawnPoint = _sceneRental.BannerFrame;
+				_characterSpawnPoint = _sceneRental.CharacterFrame;
 			}
 
 			_isVisualsDirty = true;
@@ -740,16 +657,13 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 			if (_continuousRenderCamera != null)
 			{
-				// Use the custom FOV, and aim the camera at the character's chest (the
-				// procedural scene provides no authored camera rotation - LookAt removes the guesswork).
 				_continuousRenderCamera.SetFovVertical(
 					_verticalFov,
 					_cameraRatio,
-					0.1f, 200f
+					0.2f, 200f
 				);
 
-				Vec3 lookTarget = _characterSpawnPoint.origin + new Vec3(0f, 0f, 1.2f);
-				_continuousRenderCamera.LookAt(_camPos.origin, lookTarget, new Vec3(0f, 0f, 1f));
+				_continuousRenderCamera.Frame = _camPos;
 
 				tableauView.SetCamera(_continuousRenderCamera);
 				tableauView.SetSceneUsesSkybox(value: false);

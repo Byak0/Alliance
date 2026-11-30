@@ -22,38 +22,31 @@ behaviors that Alliance works around or relies on. It exists so that:
 
 ## A. Limitations & bugs (we pay a workaround)
 
-### tableau-inventory-scene-deadlock
-Reading the native `inventory_character_scene` deadlocks intermittently when the
-modding kit editor is open — its resource pipeline is not pumped there.
-
-- **Symptom**: freeze/deadlock when the preview acquires the native scene in the kit editor.
-- **Workaround**: build a procedural empty scene (`Scene.CreateNewScene`) for the character
-  tableaus instead of reading the native one. Backdrop is lost (black background); previews stay functional everywhere.
-- **Affected**: `ALCharacterTableauSceneCache.Initialize()`.
-- **Status**: `legacy-unverified` — observed historically in the kit editor; no repro written down yet.
-
 ### tableau-scene-lifetime
-Destroying or recreating the shared tableau scene while list refreshes recreate widgets
+Destroying or recreating tableau scenes while list refreshes recreate widgets
 in the same frame deadlocks the render thread on the next `CreateNewScene`/read of that scene.
 
 - **Symptom**: render-thread deadlock on scene swap during widget refresh.
-- **Workaround**: the shared scene (and its slots) lives for the whole session, like the native
-  `ThumbnailCacheManager` inventory scene. Slots are recycled, the scene never dies.
-- **Affected**: `ALCharacterTableauSceneCache.ReleaseSlot()` (deliberately does nothing but free the slot).
-- **Status**: `legacy-unverified` — matches native behavior observed in `ThumbnailCacheManager` (scene kept alive); no decompiled citation yet.
+- **Workaround**: scenes live for the whole session and are recycled, like the native
+  `ThumbnailCacheManager` inventory scene (and its own copies, which native leaks per tableau —
+  we pool them instead). `AL_CharacterTableauSceneCache` rentals are returned and re-rented,
+  never destroyed.
+- **Affected**: `AL_CharacterTableauSceneCache.AcquireInventoryScene/AcquireEmptyScene/ReturnScene`.
+- **Status**: `legacy-unverified` — matches native behavior observed in `ThumbnailCacheManager`
+  (scene kept alive); no decompiled citation yet.
 
 ### tableau-skeleton-advance-per-render
 The tableau scene advances its fake skeletons on **every** tableau render. Rendering several
 tableaus of the same scene in one frame multiplies their animation speed.
 
 - **Symptom**: characters animate N× faster when N tableaus render simultaneously.
-- **Workaround**: exactly one tableau renders per frame - continuous ones (selected preview) take
-  priority, the others round-robin. Fakes advance with real elapsed time via `FakeAgent.TickOnce`,
-  not with the render rate. `AL_FormationTableau` instead gives each instance its own dedicated
-  (pooled, never destroyed) scene, so each scene renders exactly once per frame: full framerate
-  and real-time animations on every card, whatever the FPS.
-- **Affected**: `AL_CharacterTableau.ShouldRenderThisFrame()`, `AL_CharacterTableau.OnTick()`.
-- **Status**: `legacy-unverified` — the scheduler exists to bound this; confirm the per-render skeleton advance in decompiled `TableauView`/scene update code.
+- **Workaround**: give each tableau its own scene (`AL_CharacterTableauSceneCache`), so each scene
+  renders at most once per frame. Fakes advance with real elapsed time via `FakeAgent.TickOnce`,
+  not with the render rate. A former per-frame round-robin gate (`ShouldRenderThisFrame`) bounded
+  this when all tableaus shared one scene; it has been removed.
+- **Affected**: `AL_CharacterTableauSceneCache` (one scene per renter), `AL_CharacterTableau`.
+- **Status**: `legacy-unverified` — confirm the per-render skeleton advance in decompiled
+  `TableauView`/scene update code; with per-instance scenes our previews no longer hit it.
 
 ### tableau-requires-postfx
 A tableau that does not render with postfx may not render its textures fully.
@@ -62,15 +55,6 @@ A tableau that does not render with postfx may not render its textures fully.
 - **Workaround**: `tableauView.SetRenderWithPostfx(true)` on every render callback.
 - **Affected**: `AL_CharacterTableau.CharacterTableauContinuousRenderFunction()`, `AL_FormationTableau.FormationTableauRenderFunction()`.
 - **Status**: `legacy-unverified` — comment claims it is "extremely important"; no repro steps recorded.
-
-### scene-default-fog-hazes-tableau
-A freshly created scene carries a default fog that hazes everything the tableau renders.
-
-- **Symptom**: "blurry/hazy" preview renders.
-- **Workaround status**: **unresolved** — the attempted fixes (`SetAtmosphereWithName`,
-  `SetFogAmbientColor`, `SetFog`) are sitting commented-out in `ALCharacterTableauSceneCache.Initialize()`.
-  Either confirm the fog entry is still needed and apply a clean fix, or delete the dead experiments.
-- **Status**: `legacy-unverified` — claims conflict across iterations; settle before the next touch of that file.
 
 ### kit-resource-queue-not-pumped
 The modding kit never pumps the deferred resource queue, so a `CheckResources` gate on

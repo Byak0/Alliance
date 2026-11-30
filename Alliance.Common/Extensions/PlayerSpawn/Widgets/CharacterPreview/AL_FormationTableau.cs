@@ -17,7 +17,7 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 	/// so the UI items overlay their own character.
 	/// Each entry may also carry a depth (positive = closer to the camera) and an animation override.
 	///
-	/// Every instance owns a dedicated scene (pooled, never destroyed - see ALCharacterTableauSceneCache
+	/// Every instance owns a dedicated scene (pooled, never destroyed - see AL_CharacterTableauSceneCache
 	/// for why scenes can't be safely destroyed): a scene's skeletons advance once per render, so a
 	/// shared scene rendered by N tableaus would speed all animations up by N. With one scene each,
 	/// every tableau renders at full framerate with 1x animation speed, whatever the FPS.
@@ -37,10 +37,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		/// <summary>Normalized row position of the hovered character (-1 = none), driven by the character item widgets.</summary>
 		public static float HoveredX { get; set; } = -1f;
 
-		/// <summary>Scenes abandoned by finalized formations, ready for the next one. Scenes are
-		/// never destroyed (Workaround: tableau-scene-lifetime, see docs/native_limitations.md),
-		/// they are recycled instead of growing the leak.</summary>
-		private static readonly List<Scene> _scenePool = new List<Scene>();
 		/// <summary>Render targets are keyed by name natively - a unique name per instance is
 		/// required, otherwise several tableaus paint into the same texture.</summary>
 		private static int _lastTableauIndex;
@@ -51,6 +47,8 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		private readonly List<Light> _stateLights = new List<Light>();
 		private readonly List<string> _idleAnimations = new List<string>();
 
+		// Scene rental from AL_CharacterTableauSceneCache - one scene per tableau.
+		private AL_CharacterTableauSceneCache.SceneRental _sceneRental;
 		private Scene _scene;
 		private Camera _camera;
 		private float _selectionX = -1f;
@@ -241,26 +239,10 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		/// freshly created otherwise (like the native BannerEditor/Crafting preview screens).</summary>
 		private bool AcquireScene()
 		{
-			if (_scene != null) return true;
-			if (_scenePool.Count > 0)
-			{
-				_scene = _scenePool[_scenePool.Count - 1];
-				_scenePool.RemoveAt(_scenePool.Count - 1);
-				Log("FormationTableau: scene recycled from pool.", LogLevel.Debug);
-				return _scene != null;
-			}
-
-			_scene = Scene.CreateNewScene(initialize_physics: false, enable_decals: false);
-			if (_scene == null)
-			{
-				Log("FormationTableau: Scene.CreateNewScene returned null.", LogLevel.Warning);
-				return false;
-			}
-
-			_scene.SetName("AL_FormationTableauScene_" + _lastTableauIndex);
-			_scene.DisableStaticShadows(value: true);
-
-			Log($"FormationTableau: scene created (AL_FormationTableauScene_{_lastTableauIndex}).", LogLevel.Debug);
+			if (_sceneRental != null) return true;
+			_sceneRental = AL_CharacterTableauSceneCache.AcquireEmptyScene();
+			_scene = _sceneRental.Scene;
+			Log("FormationTableau: rented empty scene.", LogLevel.Debug);
 			return true;
 		}
 
@@ -358,9 +340,10 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			Texture?.Release();
 			Texture = null;
 
-			if (_scene != null)
+			if (_sceneRental != null)
 			{
-				_scenePool.Add(_scene);
+				AL_CharacterTableauSceneCache.ReturnScene(_sceneRental);
+				_sceneRental = null;
 				_scene = null;
 			}
 		}
