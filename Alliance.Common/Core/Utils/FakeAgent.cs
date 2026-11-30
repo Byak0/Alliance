@@ -701,7 +701,14 @@ namespace Alliance.Common.Core.Utils
 					int ownIndex = MBItem.GetItemHolsterIndex(holster.Id);
 					if (anchorIndex >= 0 && ownIndex >= 0)
 					{
-						correction = MBItem.GetHolsterFrameByIndex(anchorIndex).TransformToParent(MBItem.GetHolsterFrameByIndex(ownIndex).Inverse());
+						MatrixFrame anchorFrame = MBItem.GetHolsterFrameByIndex(anchorIndex);
+						MatrixFrame ownFrame = MBItem.GetHolsterFrameByIndex(ownIndex);
+						// Native frames can come back unfilled: Inverse() then both pops AssertFilled
+						// ("rotation.s.w/f.w/u.w == 0.0f", MatrixFrame.cs) and computes a wrong inverse.
+						// Normalize both frames before the transform.
+						anchorFrame.Fill();
+						ownFrame.Fill();
+						correction = anchorFrame.TransformToParent(ownFrame.Inverse());
 					}
 				}
 			}

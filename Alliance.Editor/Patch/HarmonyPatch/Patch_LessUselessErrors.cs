@@ -34,12 +34,11 @@ namespace Alliance.Editor.Patch.HarmonyPatch
 					prefix: new HarmonyMethod(typeof(Patch_LessUselessErrors).GetMethod(
 						nameof(Prefix_WeaponDesignElement_SetScale), BindingFlags.Static | BindingFlags.Public)));
 
-				// Patch GetBannerDataFromBannerCode method to remove icon count check
-				// TODO: remove, not used anymore?
-				//Harmony.Patch(
-				//	typeof(Banner).GetMethod(nameof(Banner.GetBannerDataFromBannerCode), BindingFlags.Static | BindingFlags.Public),
-				//	prefix: new HarmonyMethod(typeof(Patch_LessUselessErrors).GetMethod(
-				//		nameof(Prefix_Banner_GetBannerDataFromBannerCode), BindingFlags.Static | BindingFlags.Public)));
+				// Patch Banner.TryGetBannerDataFromCode to remove icon count check
+				Harmony.Patch(
+					typeof(Banner).GetMethod(nameof(Banner.TryGetBannerDataFromCode), BindingFlags.Static | BindingFlags.Public),
+					prefix: new HarmonyMethod(typeof(Patch_LessUselessErrors).GetMethod(
+						nameof(Prefix_Banner_TryGetBannerDataFromCode), BindingFlags.Static | BindingFlags.Public)));
 
 				// Patch BannerVisual.GetMeshMatrix method to remove useless rotation check
 				Harmony.Patch(
@@ -78,24 +77,38 @@ namespace Alliance.Editor.Patch.HarmonyPatch
 		}
 
 		/// <summary>
-		/// Replace Banner.GetBannerDataFromBannerCode method to remove icon count check
-		/// TODO : remove, not used anymore ?
+		/// Replace Banner.TryGetBannerDataFromCode to remove the icon count check which throws an assert error in Modding Kit > Custom Battle.
+		/// Our modules use banners with far more than Banner.MaxIconCount (32) icons without any other issues.
 		/// </summary>
-		public static bool Prefix_Banner_GetBannerDataFromBannerCode(string bannerCode, ref List<BannerData> __result)
+		public static bool Prefix_Banner_TryGetBannerDataFromCode(string bannerCode, ref List<BannerData> bannerDataList, ref bool __result)
 		{
-			__result = new List<BannerData>();
+			bannerDataList = new List<BannerData>();
 			string[] array = bannerCode.Split(new char[] { '.' });
-			int num = 0;
-			while (num + 10 <= array.Length)
+			for (int i = 0; i + 10 <= array.Length; i += 10)
 			{
-				BannerData bannerData = new BannerData(int.Parse(array[num]), int.Parse(array[num + 1]), int.Parse(array[num + 2]), new Vec2((float)int.Parse(array[num + 3]), (float)int.Parse(array[num + 4])), new Vec2((float)int.Parse(array[num + 5]), (float)int.Parse(array[num + 6])), int.Parse(array[num + 7]) == 1, int.Parse(array[num + 8]) == 1, (float)int.Parse(array[num + 9]) * 0.00278f);
-				__result.Add(bannerData);
-				num += 10;
+				if (int.TryParse(array[i], out int meshId)
+					&& int.TryParse(array[i + 1], out int colorId)
+					&& int.TryParse(array[i + 2], out int colorId2)
+					&& int.TryParse(array[i + 3], out int v1)
+					&& int.TryParse(array[i + 4], out int v2)
+					&& int.TryParse(array[i + 5], out int v3)
+					&& int.TryParse(array[i + 6], out int v4)
+					&& int.TryParse(array[i + 7], out int drawStroke)
+					&& int.TryParse(array[i + 8], out int mirror)
+					&& int.TryParse(array[i + 9], out int rotation))
+				{
+					bannerDataList.Add(new BannerData(meshId, colorId, colorId2, new Vec2(v1, v2), new Vec2(v3, v4), drawStroke == 1, mirror == 1, rotation * 0.0027777778f));
+					continue;
+				}
+				bannerDataList.Clear();
+				__result = false;
+				return false; // Skip original method
 			}
 
-			// Remove icon limit check
-			//Debug.Assert(list.Count < 33, "[DEBUG]maximum icon count is exceeded!", "C:\\Develop\\MB3\\Source\\Bannerlord\\TaleWorlds.Core\\Banner.cs", "GetBannerDataFromBannerCode", 555);			
+			// Removed icon limit check
+			//Debug.Assert(bannerDataList.Count < 33, "There are more icons than max icon count.", "C:\\BuildAgent\\work\\mb3\\Source\\Bannerlord\\TaleWorlds.Core\\Banner.cs", "TryGetBannerDataFromCode", 699);
 
+			__result = true;
 			return false; // Skip original method
 		}
 
