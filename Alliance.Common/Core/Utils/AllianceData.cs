@@ -512,7 +512,7 @@ namespace Alliance.Common.Core.Utils
 			{
 				Equipment equipment = Equipment.CreateFromEquipmentCode(equipmentCode);
 				ParsedEquipmentCode parsed = new ParsedEquipmentCode();
-				for (EquipmentIndex index = EquipmentIndex.Weapon0; index <= EquipmentIndex.ArmorItemEndSlot; index++)
+				for (EquipmentIndex index = EquipmentIndex.Weapon0; index <= EquipmentIndex.HorseHarness; index++)
 				{
 					ItemObject item = equipment[index].Item;
 					if (item != null) parsed.Slots[(int)index] = item.StringId;

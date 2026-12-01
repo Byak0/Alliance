@@ -173,8 +173,6 @@ namespace Alliance.Common.Core.Utils
 		/// <summary>Static mount slot for preview fakes (native inventory convention): the mount
 		/// spawns there beside the rider instead of carrying it.</summary>
 		private readonly MatrixFrame? _mountFrame;
-		/// <summary>Offset of the unseated preview mount relative to the character frame.</summary>
-		private Vec3 _mountLocalOffset;
 		// Perf cap for crowds: at most 2 sheathed weapon/ammo meshes per fake (invisible beyond that).
 		private const int DefaultMaxSheathed = 2;
 		private readonly int _maxSheathed = DefaultMaxSheathed;
@@ -413,7 +411,6 @@ namespace Alliance.Common.Core.Utils
 				_mountEntity.Name = "MountEntity";
 				GetOrCreateRoot(scene).AddChild(_mountEntity);
 				MatrixFrame mountSpawnFrame = _mountFrame ?? _frame;
-				_mountLocalOffset = mountSpawnFrame.origin - _frame.origin;
 				_mountEntity.SetGlobalFrame(mountSpawnFrame);
 
 				Equipment mountEquipment = new Equipment();
@@ -957,24 +954,37 @@ namespace Alliance.Common.Core.Utils
 				return;
 			}
 
-			AddMeshToSkeleton(_mountEntity, mountItem.MeshName, uint.MaxValue, uint.MaxValue);
-			if (harnessItem != null) AddMeshToSkeleton(_mountEntity, harnessItem.MeshName, uint.MaxValue, uint.MaxValue);
-			if (mountItem.AdditionalMeshes != null)
+			// If mount item is loaded, use native MountVisualCreator.AddMountMeshToEntity to fully add its meshes/reins
+			ItemObject nativeMount = MBObjectManager.Instance?.GetObject<ItemObject>(mountItem.Id);
+			if (nativeMount != null)
 			{
-				bool harnessCovers = harnessItem != null
-					&& !string.IsNullOrEmpty(harnessItem.ManeCoverType)
-					&& !harnessItem.ManeCoverType.Equals("none", StringComparison.OrdinalIgnoreCase);
-				foreach (KeyValuePair<string, bool> additional in mountItem.AdditionalMeshes)
+				ItemObject nativeHarness = harnessItem != null ? MBObjectManager.Instance?.GetObject<ItemObject>(harnessItem.Id) : null;
+#if !SERVER
+				string mountCreationKeyStr = TaleWorlds.Core.MountCreationKey.GetRandomMountKeyString(nativeMount, TaleWorlds.Library.Common.GetDJB2(Name));
+				TaleWorlds.MountAndBlade.View.MountVisualCreator.AddMountMeshToEntity(_mountEntity, nativeMount, nativeHarness, mountCreationKeyStr);
+#endif
+			}
+			else
+			{
+				// Mount item unavailable - add the meshes manually (but it won't have all meshes/reins like native).
+				AddMeshToSkeleton(_mountEntity, mountItem.MeshName, uint.MaxValue, uint.MaxValue);
+				if (harnessItem != null) AddMeshToSkeleton(_mountEntity, harnessItem.MeshName, uint.MaxValue, uint.MaxValue);
+				if (mountItem.AdditionalMeshes != null)
 				{
-					if (string.IsNullOrEmpty(additional.Key)) continue;
-					if (harnessCovers && additional.Value) continue;
-					AddMeshToSkeleton(_mountEntity, additional.Key, uint.MaxValue, uint.MaxValue);
+					bool harnessCovers = harnessItem != null
+						&& !string.IsNullOrEmpty(harnessItem.ManeCoverType)
+						&& !harnessItem.ManeCoverType.Equals("none", StringComparison.OrdinalIgnoreCase);
+					foreach (KeyValuePair<string, bool> additional in mountItem.AdditionalMeshes)
+					{
+						if (string.IsNullOrEmpty(additional.Key)) continue;
+						if (harnessCovers && additional.Value) continue;
+						AddMeshToSkeleton(_mountEntity, additional.Key, uint.MaxValue, uint.MaxValue);
+					}
 				}
 			}
 
 			GetOrCreateRoot(_body.Scene).AddChild(_mountEntity);
 			MatrixFrame mountSpawnFrame = _mountFrame ?? _frame;
-			_mountLocalOffset = mountSpawnFrame.origin - _frame.origin;
 			_mountEntity.SetGlobalFrame(mountSpawnFrame);
 			_mountedClips = ResolveMountedClips(mountMonster.ActionSetId, _bodyActionSetId, mountMonster.MonsterUsage);
 			PlayMountClip(_mountedClips.Value.Mount.Idle, loop: true);
@@ -1269,14 +1279,6 @@ namespace Alliance.Common.Core.Utils
 			_moveDestination = null;
 			_frame = frame;
 			MoveRoot?.SetGlobalFrame(_seatedOnMount ? frame : ApplyBodyScale(frame));
-			// Unseated preview mounts are separate siblings - move them with their rider
-			// (they spawn at a fixed offset beside the character frame).
-			if (!_seatedOnMount && _mountEntity != null)
-			{
-				MatrixFrame mountFrame = frame;
-				mountFrame.origin += _mountLocalOffset;
-				_mountEntity.SetGlobalFrame(mountFrame);
-			}
 		}
 
 		// Requires the full-visuals path; simple-skeleton fakes cannot play facial
