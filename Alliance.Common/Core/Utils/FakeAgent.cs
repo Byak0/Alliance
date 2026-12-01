@@ -20,41 +20,33 @@ namespace Alliance.Common.Core.Utils
 	/// Used in cinematics, modding kit previews, revive system, as fake soldier, etc.
 	/// Animation are raw clips driven by <see cref="TickAll"/>.
 	/// Most data comes from <see cref="AllianceData"/>.
-	/// Visual fidelity is a LOD tier (see <see cref="FakeAgentTier"/>), chosen once at creation for now:
-	/// - Lod0 FullVisuals (client only, requires a Game, bounded to <see cref="MaxAgentVisualsFakes"/>):
-	///   native AgentVisuals from AgentVisualsData with procedural body, facial animations, native weapon placement.
-	/// - Lod2 SimpleSkeleton (default, cheaper cost):
-	///   a raw skeleton wearing body/clothing meshes + rigid weapons bound once to hand/holster bones.
-	/// (Lod1 NativeBody and Lod3 Impostor come in later slices, then dynamic switching.)
+	/// Visual fidelity is a LOD tier (see <see cref="FakeAgentTier"/>), chosen at creation
+	/// (callers can force one through the constructor's <c>tier</c> parameter); dynamic
+	/// camera-driven switching comes in a later slice.
 	/// This file holds the state + facade + tier builders; shared dressing machinery lives
 	/// in FakeAgentHelper.
 	/// </summary>
 	public class FakeAgent
 	{
 		/// <summary>
-		/// Visual fidelity levels of a <see cref="FakeAgent"/>, from richest (Lod0) to cheapest (Lod3).
-		/// For now the tier is chosen once at creation (the constructor maps
-		/// <c>useFullAgentVisuals</c> to Lod0/Lod2); later slices add Lod1/Lod3 and dynamic
-		/// switching driven by the camera distance.
+		/// Visual fidelity levels of a <see cref="FakeAgent"/>, from richest (Lod0) to cheapest (Lod2).
 		/// </summary>
 		public enum FakeAgentTier
 		{
-			/// <summary>Native AgentVisuals pipeline: procedural body with facial animations,
-			/// native weapon placement, morphs, hair/beard. Client only, requires a Game,
-			/// most expensive - bounded by MaxAgentVisualsFakes.</summary>
+			/// <summary>Native body generator on an animation-bound skeleton: face morphs (morph
+			/// key), skin tone, hair/beard, culture colors, native gear dressing. No facial
+			/// animation pipeline - facial anims play through the raw skeleton API.
+			/// Client only, requires a Game (FaceGen) - most expensive.</summary>
 			Lod0FullVisuals,
 
-			/// <summary>Native body generator meshes on a plain skeleton: face morphs, skin tone,
-			/// hair/beard applied, but no facial animations. Native BasicCharacterTableau recipe.</summary>
-			Lod1NativeBody,
-
 			/// <summary>Raw skeleton wearing body/clothing meshes + rigid weapons bound to
-			/// hand/holster bones. No face morphs, no hair. Current default.</summary>
-			Lod2SimpleSkeleton,
+			/// hand/holster bones. No morph key (hair/beard require facegen, the skin defines
+			/// none). Cheap, unlimited.</summary>
+			Lod1SimpleSkeleton,
 
 			/// <summary>Textured billboard plane standing in for the whole agent (rider + mount),
 			/// from pre-generated keyed textures. For distant agents and very large crowds.</summary>
-			Lod3Impostor,
+			Lod2Impostor,
 		}
 
 		// ----- State (fields) -----
@@ -62,12 +54,6 @@ namespace Alliance.Common.Core.Utils
 		private GameEntity _mountEntity;
 		private readonly Scene _scene;
 		private bool _registered = true;
-#if !SERVER
-		private TaleWorlds.MountAndBlade.View.AgentVisuals _agentVisuals;
-		private TaleWorlds.MountAndBlade.View.AgentVisuals _mountVisuals;
-#endif
-		private bool _usesAgentVisuals;
-		private bool _usesMountVisuals;
 		private readonly float _walkSpeed;
 		private readonly float _runSpeed;
 		private readonly float _bodyScale;
@@ -105,11 +91,6 @@ namespace Alliance.Common.Core.Utils
 		public bool IsSeatedOnMount => _seatedOnMount;
 		public Skeleton RiderSkeleton => _body?.Skeleton;
 		public string BodyActionSetId => _bodyActionSetId;
-		public bool UsesAgentVisuals => _usesAgentVisuals;
-
-#if !SERVER
-		public TaleWorlds.MountAndBlade.View.AgentVisuals AgentVisuals => _agentVisuals;
-#endif
 
 		public override string ToString() => $"[FakeAgent] '{Name}'";
 
@@ -133,13 +114,21 @@ namespace Alliance.Common.Core.Utils
 		private const float FarCameraDistance = 100f;
 		// Neutral adult body type used by TaleWorlds' CharacterSpawner
 		private const string DefaultBodyPropertiesString = "<BodyProperties version=\"4\" age=\"23.16\" weight=\"0.3333\" build=\"0\" key=\"00000C07000000010011111211151111000701000010000000111011000101000000500202111110000000000000000000000000000000000000000000A00000\" />";
-		// Client only: budget for the Lod0 (AgentVisuals) tier.
-		private const int MaxAgentVisualsFakes = 64;
+		// Client only: budget for the Lod0 (full-visuals) tier.
+		private const int MaxLod0Fakes = 64;
 		// Perf cap for crowds: at most 2 sheathed weapon/ammo meshes per fake (invisible beyond that).
 		private const int DefaultMaxSheathed = 2;
 
 		private static readonly List<FakeAgent> _activeAgents = new List<FakeAgent>();
-		private static int _agentVisualsCount;
+		private static int _lod0Count;
+		/// <summary>The Lod0 on-foot idle, action of the hardcoded set - created once.</summary>
+		private static readonly ActionIndexCache Lod0IdleAction = ActionIndexCache.Create(BaseIdleAction);
+
+		/// <summary>Frees this fake's Lod0 budget slot. No-op for other tiers.</summary>
+		private void ReleaseLod0Count()
+		{
+			if (_tier == FakeAgentTier.Lod0FullVisuals && _lod0Count > 0) _lod0Count--;
+		}
 
 		// Cached measured rider seat per mount skeleton.
 		private static readonly Dictionary<string, MatrixFrame> _seatByMountSkeleton = new Dictionary<string, MatrixFrame>();
@@ -154,7 +143,6 @@ namespace Alliance.Common.Core.Utils
 			/// <summary>Move clip by pace; falls back down to the idle.</summary>
 			public string Gait(bool fast) => fast ? (Run ?? Walk ?? Idle) : (Walk ?? Idle);
 		}
-
 
 		// Shared parent per scene (a mission and a tableau scene can hold fakes at the same time)
 		private static readonly Dictionary<Scene, GameEntity> _roots = new Dictionary<Scene, GameEntity>();
@@ -184,7 +172,6 @@ namespace Alliance.Common.Core.Utils
 			return root;
 		}
 
-
 		/// <summary>Creates a fake agent from a character definition.</summary>
 		/// <param name="cultureId">Pass a culture to use its colors/sigil.</param>
 		/// <param name="useFullAgentVisuals">Use the full native visuals (facial animations...). Costly so only use when necessary.</param>
@@ -199,7 +186,7 @@ namespace Alliance.Common.Core.Utils
 		/// (native inventory-preview convention: standing character + horse next to it). The rider stays on foot; only seated fakes move as a mounted pair.</param>
 		/// <param name="lodBiasOverride">When >= 0, replaces the per-mesh-type LOD biases (which force degraded LODs for crowds).</param>
 		/// <param name="maxSheathedItems">Perf cap on sheathed weapon/ammo meshes.</param>
-		public FakeAgent(Scene scene, MatrixFrame frame, AllianceData.CharacterDefinition character, string cultureId = null, string name = null, bool useFullAgentVisuals = true, bool weaponsDrawn = false, int equipmentSeed = 0, string bodyPropertiesCode = null, uint? clothColor1 = null, uint? clothColor2 = null, bool register = true, bool swapColors = false, MatrixFrame? mountFrame = null, int lodBiasOverride = -1, int maxSheathedItems = DefaultMaxSheathed)
+		public FakeAgent(Scene scene, MatrixFrame frame, AllianceData.CharacterDefinition character, string cultureId = null, string name = null, bool useFullAgentVisuals = true, bool weaponsDrawn = false, int equipmentSeed = 0, string bodyPropertiesCode = null, uint? clothColor1 = null, uint? clothColor2 = null, bool register = true, bool swapColors = false, MatrixFrame? mountFrame = null, int lodBiasOverride = -1, int maxSheathedItems = DefaultMaxSheathed, FakeAgentTier? tier = null)
 		{
 			Name = name ?? $"Fake {character?.Id ?? "human"}";
 			_frame = frame;
@@ -208,7 +195,8 @@ namespace Alliance.Common.Core.Utils
 			_mountFrame = mountFrame;
 			_lodBiasOverride = lodBiasOverride;
 			_maxSheathed = maxSheathedItems;
-			_tier = useFullAgentVisuals ? FakeAgentTier.Lod0FullVisuals : FakeAgentTier.Lod2SimpleSkeleton;
+			// A forced tier wins over the useFullAgentVisuals convenience flag.
+			_tier = tier ?? (useFullAgentVisuals ? FakeAgentTier.Lod0FullVisuals : FakeAgentTier.Lod1SimpleSkeleton);
 
 			if (character == null)
 			{
@@ -255,8 +243,9 @@ namespace Alliance.Common.Core.Utils
 			if (_registered) _activeAgents.Add(this);
 		}
 
-		/// <summary>Builds the visuals at the fake's tier. Lod0 has a budget (<see cref="MaxAgentVisualsFakes"/>)
-		/// and requires a Game: without either, it degrades to Lod2. Later slices add the Lod1/Lod3 cases.</summary>
+		/// <summary>Builds the visuals at the fake's tier. Lod0 requires a Game (FaceGen) and has a
+		/// budget (<see cref="MaxLod0Fakes"/>): without either it degrades to Lod1. Later slices
+		/// add the Lod2 (billboard) case.</summary>
 		private void GenerateVisualsForTier(AllianceData.CharacterDefinition character, int equipmentSeed, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, string bodyPropertiesCode, uint color1, uint color2, bool weaponsDrawn)
 		{
 #if !SERVER
@@ -264,27 +253,27 @@ namespace Alliance.Common.Core.Utils
 			{
 				if (Game.Current == null)
 				{
-					Log($"{this}: no Game - Lod0 unavailable, degrading to Lod2.", LogLevel.Debug);
+					Log($"{this}: no Game - Lod0 unavailable, degrading to Lod1.", LogLevel.Debug);
 				}
-				else if (_agentVisualsCount >= MaxAgentVisualsFakes)
+				else if (_lod0Count >= MaxLod0Fakes)
 				{
-					Log($"{this}: AgentVisuals budget reached ({MaxAgentVisualsFakes}) - degrading to Lod2.", LogLevel.Debug);
+					Log($"{this}: Lod0 budget reached ({MaxLod0Fakes}) - degrading to Lod1.", LogLevel.Debug);
 				}
 				else
 				{
 					Dictionary<int, string> slotItems = character.SelectRoster(equipmentSeed);
-					if (GenerateVisualsForLod0(character, slotItems, bodyPropertiesCode, color1, color2))
+					Dictionary<int, AllianceData.ItemDefinition> resolvedRoster = character.SelectResolvedRoster(equipmentSeed);
+					if (GenerateVisualsForLod0(character, slotItems, resolvedRoster, bodyPropertiesCode, skin, monster, color1, color2, weaponsDrawn))
 					{
-						_agentVisualsCount++;
-						TrySetupMountWithAgentVisuals(slotItems, color1, color2);
+						_lod0Count++;
 						return;
 					}
 				}
-				_tier = FakeAgentTier.Lod2SimpleSkeleton;
+				_tier = FakeAgentTier.Lod1SimpleSkeleton;
 			}
 #endif
-			// Lod2: a raw skeleton wearing the character's meshes. Relatively cheap, but no facial animations possible.
-			GenerateVisualsForLod2(character.SelectResolvedRoster(equipmentSeed), skin, monster, color1, color2, weaponsDrawn);
+			// Lod1: a raw skeleton wearing the character's meshes. Relatively cheap, but no morph key.
+			GenerateVisualsForLod1(character.SelectResolvedRoster(equipmentSeed), skin, monster, color1, color2, weaponsDrawn);
 		}
 
 		/// <summary>Ticks this fake without the global registry - for owners that created it with
@@ -292,83 +281,92 @@ namespace Alliance.Common.Core.Utils
 		public void TickOnce(float dt, Vec3? cameraOrigin = null) => Tick(dt, cameraOrigin);
 
 #if !SERVER
-		// Lod0: builds the fake through the native AgentVisuals pipeline (facial animations, native weapon placement).
-		private bool GenerateVisualsForLod0(AllianceData.CharacterDefinition character, Dictionary<int, string> slotItems, string bodyPropertiesCode, uint color1, uint color2)
+
+		/// <summary>
+		/// Lod0: plain entity + skeleton bound to the animation system, body meshes generated by
+		/// the native body generator (MBAgentVisuals.FillEntityWithBodyMeshesWithoutAgentVisuals)
+		/// so BodyProperties are applied (morphs, skin tone, hair/beard). This is the native
+		/// BasicCharacterTableau recipe - the ONLY agent-body pipeline native uses inside tableau
+		/// scenes, so it is also the required tier for UI previews.
+		/// </summary>
+		[System.Runtime.ExceptionServices.HandleProcessCorruptedStateExceptions, System.Security.SecurityCritical]
+		private bool GenerateVisualsForLod0(AllianceData.CharacterDefinition character, Dictionary<int, string> slotItems, Dictionary<int, AllianceData.ItemDefinition> resolvedRoster, string bodyPropertiesCode, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
 		{
 			try
 			{
-				string raceId = character.RaceId;
-				Monster monster = MBObjectManager.Instance?.GetObject<Monster>(raceId);
-				if (monster == null)
-				{
-					Log($"{this}: native monster for race '{raceId}' unavailable - raw fallback.", LogLevel.Error);
-					return false;
-				}
-				// The facegen action-set variant (facial morphs live there).
-				MBActionSet actionSet = MBGlobals.GetActionSetWithSuffix(monster, character.IsFemale, "_facegen");
-				if (!actionSet.IsValid)
-				{
-					Log($"{this}: no facegen action set for monster '{raceId}' - raw fallback.", LogLevel.Error);
-					return false;
-				}
-
+				// Native Equipment drives the coverage/deform types (underwear, hair/beard covers...).
+				// Mount slots are excluded: the mount is dressed in Dress like in Lod2.
 				Equipment equipment = new Equipment();
 				foreach (KeyValuePair<int, string> entry in slotItems)
 				{
+					if (entry.Key == (int)EquipmentIndex.ArmorItemEndSlot || entry.Key == (int)EquipmentIndex.HorseHarness) continue;
 					ItemObject item = MBObjectManager.Instance?.GetObject<ItemObject>(entry.Value);
-					if (item == null)
-					{
-						Log($"{this}: item '{entry.Value}' not found in the object manager.", LogLevel.Warning);
-						continue;
-					}
+					if (item == null) continue;
 					equipment[entry.Key] = new EquipmentElement(item);
 				}
 
 				BodyProperties.FromString(!string.IsNullOrEmpty(bodyPropertiesCode) ? bodyPropertiesCode : DefaultBodyPropertiesString, out BodyProperties bodyProperties);
-				int race = TaleWorlds.Core.FaceGen.GetRaceOrDefault(raceId);
+				int race = TaleWorlds.Core.FaceGen.GetRaceOrDefault(character.RaceId);
+				bool isFemale = bodyProperties.Age >= 14f && character.IsFemale;
 
-				_body = GameEntity.CreateEmpty(_scene, false);
+				_body = GameEntity.CreateEmpty(_scene, true, false, false);
 				GetOrCreateRoot(_scene).AddChild(_body);
-				_body.SetGlobalFrame(_frame);
+				_body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(_frame, _bodyScale));
 
-				// Culture banner: banner items in the equipment render with the culture's sigils,
-				// re-tinted with the (possibly swapped) side colors like the teams' banners.
-				Banner banner = BannerToCultureHelper.GetBannerFromCulture(_cultureId, color1, color2);
-
-				AgentVisualsData data = new AgentVisualsData()
-					.Equipment(equipment)
-					.BodyProperties(bodyProperties)
-					.Race(race)
-					.Frame(_frame)
-					.Scale(_bodyScale)
-					.SkeletonType(character.IsFemale ? SkeletonType.Female : SkeletonType.Male)
-					.Entity(_body)
-					.ActionSet(actionSet)
-					.ActionCode(ActionIndexCache.act_inventory_idle_start)
-					.Scene(_scene)
-					.Monster(monster)
-					.Banner(banner)
-					.ClothColor1(color1)
-					.ClothColor2(color2)
-					.UseMorphAnims(true)
-					.PrepareImmediately(false);
-				_agentVisuals = TaleWorlds.MountAndBlade.View.AgentVisuals.Create(data, Name, isRandomProgress: false, needBatchedVersionForWeaponMeshes: false, forceUseFaceCache: false);
-				if (_agentVisuals?.GetVisuals().IsValid() != true)
+				// Native parity (decompiled BasicCharacterTableau.RefreshCharacterTableau): the
+				// skeleton is recreated per generation, bound to the hardcoded human action set.
+				// Keeping a bare CreateSimpleSkeleton skeleton instead was observed to corrupt
+				// memory across repeated generations (legacy-unverified).
+				try
 				{
-					Log($"{this}: AgentVisuals creation failed - raw fallback.", LogLevel.Error);
-					ReleaseAgentVisuals();
+					AnimationSystemData animationSystemData = AnimationSystemData.GetHardcodedAnimationSystemDataForHumanSkeleton();
+					_body.Skeleton = MBSkeletonExtensions.CreateWithActionSet(ref animationSystemData);
+				}
+				catch (Exception skeletonEx)
+				{
+					Log($"{this}: action-set skeleton creation failed ({skeletonEx.Message}) - Lod1 fallback.", LogLevel.Error);
 					_body.Remove(0);
 					_body = null;
 					return false;
 				}
-				_usesAgentVisuals = true;
+
+				// Same params as the native AgentVisuals body generation (AgentVisuals.AddSkinMeshesToEntity).
+				// prepareImmediately: native always passes true - with false the deferred preparation
+				// threw an AccessViolationException per fake.
+				SkinGenerationParams skinParams = new SkinGenerationParams(
+					(int)equipment.GetSkinMeshesMask(),
+					equipment.GetUnderwearType(isFemale),
+					(int)equipment.BodyMeshType,
+					(int)equipment.HairCoverType,
+					(int)equipment.BeardCoverType,
+					(int)equipment.BodyDeformType,
+					true, 0f, isFemale ? 1 : 0, race, false, false, 0);
+
+				// The gloves mesh is handed to the generator so body-deform morphs reach it (native
+				// BasicCharacterTableau convention: gloves are also added to the skeleton beforehand).
+				int glovesSlot = (int)EquipmentIndex.Gloves;
+				MetaMesh glovesMesh = null;
+				if (slotItems.TryGetValue(glovesSlot, out string glovesId))
+				{
+					AllianceData.ItemDefinition glovesItem = AllianceData.Instance.GetItem(glovesId);
+					if (glovesItem != null)
+					{
+						glovesMesh = GetMesh(glovesItem, glovesItem.MeshName, color1, color2, _cultureId);
+						if (glovesMesh != null) _body.AddMultiMeshToSkeleton(glovesMesh);
+					}
+				}
+
+				MBAgentVisuals.FillEntityWithBodyMeshesWithoutAgentVisuals(_body, skinParams, bodyProperties, glovesMesh);
 				_body.CheckResources(addToQueue: true, checkFaceResources: true);
+
+				// Gear on top of the generated body: skip AddBodyMeshes (the native fill did them)
+				// and the gloves slot (added above). The mount rides through Dress as in Lod1.
+				Dress(resolvedRoster, skin, monster, color1, color2, weaponsDrawn, _cultureId, addBodyMeshes: false, preAttachedSlot: glovesSlot);
 				return true;
 			}
 			catch (Exception ex)
 			{
-				Log($"{this}: AgentVisuals creation failed ({ex.Message}) .", LogLevel.Error);
-				ReleaseAgentVisuals();
+				Log($"{this}: Lod0 creation failed for character '{character.Id}' (race '{character.RaceId}', female: {character.IsFemale}) ({ex.Message}) - Lod1 fallback.", LogLevel.Error);
 				if (_body != null)
 				{
 					_body.Remove(0);
@@ -378,101 +376,11 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		private bool TrySetupMountWithAgentVisuals(Dictionary<int, string> slotItems, uint color1, uint color2)
-		{
-			try
-			{
-				ItemObject mountItem = slotItems.TryGetValue((int)EquipmentIndex.ArmorItemEndSlot, out string mountItemId)
-					? MBObjectManager.Instance?.GetObject<ItemObject>(mountItemId)
-					: null;
-				if (mountItem?.HorseComponent == null) return false;
-				ItemObject harnessItem = slotItems.TryGetValue((int)EquipmentIndex.HorseHarness, out string harnessItemId)
-					? MBObjectManager.Instance?.GetObject<ItemObject>(harnessItemId)
-					: null;
-				Monster mountMonster = mountItem.HorseComponent.Monster;
-				if (mountMonster == null) return false;
-
-				_mountEntity = GameEntity.CreateEmpty(_scene, false);
-				_mountEntity.Name = "MountEntity";
-				GetOrCreateRoot(_scene).AddChild(_mountEntity);
-				MatrixFrame mountSpawnFrame = _mountFrame ?? _frame;
-				_mountEntity.SetGlobalFrame(mountSpawnFrame);
-
-				Equipment mountEquipment = new Equipment();
-				mountEquipment[EquipmentIndex.ArmorItemEndSlot] = new EquipmentElement(mountItem);
-				if (harnessItem != null) mountEquipment[EquipmentIndex.HorseHarness] = new EquipmentElement(harnessItem);
-
-				AgentVisualsData data = new AgentVisualsData()
-					.Equipment(mountEquipment)
-					.Frame(mountSpawnFrame)
-					.Scale(mountItem.ScaleFactor)
-					.Entity(_mountEntity)
-					.ActionSet(MBGlobals.GetActionSet(mountMonster.ActionSetCode))
-					.ActionCode(ActionIndexCache.act_none)
-					.Scene(_scene)
-					.Monster(mountMonster)
-					.ClothColor1(color1)
-					.ClothColor2(color2)
-					.MountCreationKey(TaleWorlds.Core.MountCreationKey.GetRandomMountKeyString(mountItem, TaleWorlds.Library.Common.GetDJB2(Name)))
-					.PrepareImmediately(false);
-				_mountVisuals = TaleWorlds.MountAndBlade.View.AgentVisuals.Create(data, Name + "_mount", isRandomProgress: false, needBatchedVersionForWeaponMeshes: false, forceUseFaceCache: false);
-				if (_mountVisuals?.GetVisuals().IsValid() != true)
-				{
-					Log($"{this}: mount AgentVisuals creation failed - mount skipped.", LogLevel.Error);
-					ReleaseMountVisuals();
-					return false;
-				}
-				_usesMountVisuals = true;
-				_agentVisualsCount++;
-				_mountEntity.CheckResources(addToQueue: true, checkFaceResources: false);
-
-				// Pose the mount before measuring its sit bone (a fresh skeleton sits in its meaningless bind pose) -
-				// the measured seat is cached per mount skeleton.
-				AllianceData.MonsterDefinition mountDefinition = AllianceData.Instance.GetMonster(mountMonster.StringId);
-				string mountSkeletonName = AllianceData.Instance.GetSkeletonForActionSet(mountMonster.ActionSetCode);
-				_mountedClips = FakeAgentHelper.ResolveMountedClips(mountMonster.ActionSetCode, _bodyActionSetId, mountDefinition?.MonsterUsage ?? mountMonster.MonsterUsage);
-				PlayMountClip(_mountedClips.Value.Mount.Idle, loop: true);
-				if (_mountFrame.HasValue)
-				{
-					// Preview convention: the mount stands at its own slot, the rider stays on foot.
-					return true;
-				}
-				if (mountDefinition == null || !SeatRiderOnMount(mountSkeletonName, mountDefinition.RiderSitBone))
-				{
-					// Seating failed: keep the mount but leave the rider standing beside it.
-					return false;
-				}
-				_seatedOnMount = true;
-				Log($"{this}: mounted through AgentVisuals.", LogLevel.Debug);
-				return true;
-			}
-			catch (Exception ex)
-			{
-				Log($"{this}: mount AgentVisuals setup failed ({ex.Message}) - mount skipped.", LogLevel.Error);
-				return false;
-			}
-		}
-
-		private void ReleaseAgentVisuals()
-		{
-			if (_usesAgentVisuals) _agentVisualsCount--;
-			_usesAgentVisuals = false;
-			try { _agentVisuals?.Reset(); } catch { }
-			_agentVisuals = null;
-			ReleaseMountVisuals();
-		}
-
-		private void ReleaseMountVisuals()
-		{
-			if (_usesMountVisuals) _agentVisualsCount--;
-			_usesMountVisuals = false;
-			try { _mountVisuals?.Reset(); } catch { }
-			_mountVisuals = null;
-		}
 #endif
+
 		// Lod2: a raw skeleton wearing the character's meshes (body/clothing according to the skin,
 		// weapons on hand/holster bones, mount beside or under the rider).
-		private void GenerateVisualsForLod2(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
+		private void GenerateVisualsForLod1(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
 		{
 			_body = GameEntity.CreateEmpty(_scene, true, false, false);
 			GetOrCreateRoot(_scene).AddChild(_body);
@@ -492,10 +400,11 @@ namespace Alliance.Common.Core.Utils
 			Dress(roster, skin, monster, color1, color2, weaponsDrawn, _cultureId);
 		}
 
-		private void Dress(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn, string cultureId)
+		private void Dress(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn, string cultureId, bool addBodyMeshes = true, int? preAttachedSlot = null)
 		{
 			// Add body meshes (head, body, hands, legs, underwear) according to the visible skin mask.
-			AddBodyMeshes(skin, FakeAgentHelper.VisibleSkinMask(roster));
+			// Skipped in Lod1: the native body generator already produced them.
+			if (addBodyMeshes) AddBodyMeshes(skin, FakeAgentHelper.VisibleSkinMask(roster));
 
 			AllianceData.ItemDefinition mountItem = null;
 			AllianceData.ItemDefinition harnessItem = null;
@@ -512,8 +421,11 @@ namespace Alliance.Common.Core.Utils
 			int maxSheathed = _maxSheathed;
 
 			// Iterate the equipment roster and attach meshes correspondingly.
-			foreach (AllianceData.ItemDefinition item in roster.Values)
+			foreach (KeyValuePair<int, AllianceData.ItemDefinition> pair in roster)
 			{
+				AllianceData.ItemDefinition item = pair.Value;
+				// Lod1: the gloves mesh was handed to the body generator (morphs) and is already attached.
+				if (preAttachedSlot.HasValue && pair.Key == preAttachedSlot.Value) continue;
 				switch (item.Kind)
 				{
 					case AllianceData.ItemKind.Mount: mountItem = item; continue;
@@ -590,7 +502,6 @@ namespace Alliance.Common.Core.Utils
 			AttachHandHeldWeapon(item, skeletonName, monster, color1, color2, cultureId);
 		}
 
-
 		private void AttachSheathed(string meshName, AllianceData.HolsterDefinition holster, AllianceData.ItemDefinition item, AllianceData.MonsterDefinition monster, string skeletonName, uint color1, uint color2, string cultureId)
 		{
 			MetaMesh mesh = GetMesh(item, meshName, color1, color2, cultureId);
@@ -600,7 +511,6 @@ namespace Alliance.Common.Core.Utils
 
 		private static readonly Dictionary<string, MatrixFrame> _holsterFrameCache = new Dictionary<string, MatrixFrame>(StringComparer.OrdinalIgnoreCase);
 		private static readonly HashSet<string> _holsterLookupWarned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
 
 		private void AttachOnRootFrame(MetaMesh mesh, AllianceData.HolsterDefinition holster, AllianceData.MonsterDefinition monster, string skeletonName, Vec3 shift)
 		{
@@ -643,7 +553,6 @@ namespace Alliance.Common.Core.Utils
 				Log($"{this}: holster '{holster.Id}' placement failed ({ex.Message}).", LogLevel.Error);
 			}
 		}
-
 
 		// Drawn weapons follow the hand item bone; shields the off-hand secondary one.
 		private void AttachHandHeldWeapon(AllianceData.ItemDefinition item, string skeletonName, AllianceData.MonsterDefinition monster, uint color1, uint color2, string cultureId)
@@ -926,7 +835,6 @@ namespace Alliance.Common.Core.Utils
 		}
 #endif
 
-
 		private void AddMeshToSkeleton(GameEntity entity, string meshName, uint color1, uint color2, int lodBias = 0, AllianceData.ItemDefinition item = null, string cultureId = null)
 		{
 			if (string.IsNullOrEmpty(meshName)) return;
@@ -998,9 +906,29 @@ namespace Alliance.Common.Core.Utils
 			FakeAgentHelper.PlayClipOn(_mountEntity?.Skeleton, ref _mountLoop, clipName, speed, loop, "mount ", maxStartOffset);
 		}
 
-
 		private void PlayAgentIdle()
 		{
+#if !SERVER
+			// Lod0 skeletons are bound to the hardcoded action set (0): play the ACTION through
+			// the bound set instead of a raw clip. A raw clip plays ONCE; when it ends the native
+			// agent anim system asserts ("animation_clip_") because it has no clip to continue
+			// to. The action channel loops natively (validated over several preview runs).
+			// Seated fakes fall through to the raw rider idle clip below: the mount idles are
+			// clips, not actions of the hardcoded set. No seated Lod0 fake exists today
+			// (cinematic mounted fakes are Lod1); revisit if one appears.
+			if (_tier == FakeAgentTier.Lod0FullVisuals && !_seatedOnMount)
+			{
+				try
+				{
+					_body?.Skeleton?.SetAgentActionChannel(0, Lod0IdleAction);
+					return;
+				}
+				catch (Exception ex)
+				{
+					Log($"{this}: action-channel idle failed ({ex.Message}) - falling back to raw clip.", LogLevel.Warning);
+				}
+			}
+#endif
 			string clip = _seatedOnMount ? (_mountedClips?.Rider.Idle) : (_bodyClips?.Idle);
 			if (!string.IsNullOrEmpty(clip)) PlayClip(clip, loop: true);
 		}
@@ -1064,7 +992,7 @@ namespace Alliance.Common.Core.Utils
 				return;
 			}
 #if !SERVER
-			if (_usesAgentVisuals)
+			if (_tier == FakeAgentTier.Lod0FullVisuals)
 			{
 				try
 				{
@@ -1091,11 +1019,13 @@ namespace Alliance.Common.Core.Utils
 			// Remove fakes whose entities have been destroyed (scene removed, or the fake was despawned).
 			if (_body != null && !_body.WeakEntity.IsValid)
 			{
+				ReleaseLod0Count();
 				_activeAgents.Remove(this);
 				return;
 			}
 			if (_mountEntity != null && !_mountEntity.WeakEntity.IsValid)
 			{
+				ReleaseLod0Count();
 				_activeAgents.Remove(this);
 				return;
 			}
@@ -1184,9 +1114,7 @@ namespace Alliance.Common.Core.Utils
 			bool mountAlive = _mountEntity != null && _mountEntity.WeakEntity.IsValid;
 			if (bodyAlive && (!_seatedOnMount || !mountAlive)) _body.Remove(0);
 			if (mountAlive) _mountEntity.Remove(0);
-#if !SERVER
-			ReleaseAgentVisuals();
-#endif
+			if (bodyAlive || mountAlive) ReleaseLod0Count();
 			_body = null;
 			_mountEntity = null;
 			if (_registered) _activeAgents.Remove(this);
@@ -1204,9 +1132,7 @@ namespace Alliance.Common.Core.Utils
 			{
 				FakeAgent fake = _activeAgents[i];
 				if (fake == null || (scene != null && fake._scene != scene)) continue;
-#if !SERVER
-				fake.ReleaseAgentVisuals();
-#endif
+				if (fake._body != null && fake._body.WeakEntity.IsValid) fake.ReleaseLod0Count();
 				fake._body = null;
 				fake._mountEntity = null;
 				fake._moveDestination = null;

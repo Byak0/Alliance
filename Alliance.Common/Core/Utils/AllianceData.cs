@@ -146,6 +146,7 @@ namespace Alliance.Common.Core.Utils
 			public string RaceId;
 			public bool IsFemale;
 			public bool IsMultiplayer;
+			public string BodyPropertiesCode;
 			public HashSet<AgentExtensions.ClassType> ClassTypes = new HashSet<AgentExtensions.ClassType> { AgentExtensions.ClassType.None };
 			public readonly List<Dictionary<int, string>> EquipmentRosters = new List<Dictionary<int, string>>();
 
@@ -197,6 +198,7 @@ namespace Alliance.Common.Core.Utils
 					RaceId = string.IsNullOrEmpty(raceId) ? RaceId : raceId,
 					IsFemale = isFemale ?? IsFemale,
 					IsMultiplayer = IsMultiplayer,
+					BodyPropertiesCode = BodyPropertiesCode,
 					ClassTypes = ClassTypes
 				};
 				clone.EquipmentRosters.AddRange(EquipmentRosters);
@@ -1454,6 +1456,8 @@ namespace Alliance.Common.Core.Utils
 				RaceId = StripPrefix(node.Attributes?["race"]?.Value) ?? "human",
 				IsFemale = ParseBool(node.Attributes?["is_female"]?.Value)
 			};
+			XmlNode bodyProperties = node.SelectSingleNode("BodyProperties");
+			definition.BodyPropertiesCode = bodyProperties?.OuterXml;
 			// Every battle roster is kept: the game randomizes between them at spawn.
 			foreach (XmlNode roster in node.SelectNodes("Equipments/EquipmentRoster"))
 			{

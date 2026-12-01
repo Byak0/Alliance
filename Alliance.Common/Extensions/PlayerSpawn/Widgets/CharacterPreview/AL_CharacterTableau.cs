@@ -69,10 +69,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		private ItemObject _bannerItem;
 		private GameEntity _bannerEntity;
 
-		// Wielded weapons
-		private int _leftHandEquipmentIndex = -1;
-		private int _rightHandEquipmentIndex = -1;
-		private bool _isEquipmentIndicesDirty;
 
 		// Scene & texture resources
 		private Scene _tableauScene;
@@ -166,13 +162,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 				UpdateCharacterRotation((int)Input.MouseMoveX);
 			}
 
-			// Update wielded weapon indices
-			if (_isEquipmentIndicesDirty && _fake.UsesAgentVisuals)
-			{
-				_fake.AgentVisuals?.GetVisuals().SetWieldedWeaponIndices(_rightHandEquipmentIndex, _leftHandEquipmentIndex);
-				_isEquipmentIndicesDirty = false;
-			}
-
 			// Render texture view
 			if (View != null && _isEnabled)
 			{
@@ -197,17 +186,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			View?.SetEnable(_isEnabled);
 		}
 
-		public void SetLeftHandWieldedEquipmentIndex(int index)
-		{
-			_leftHandEquipmentIndex = index;
-			_isEquipmentIndicesDirty = true;
-		}
-
-		public void SetRightHandWieldedEquipmentIndex(int index)
-		{
-			_rightHandEquipmentIndex = index;
-			_isEquipmentIndicesDirty = true;
-		}
 
 		public void SetTargetSize(int width, int height)
 		{
@@ -489,7 +467,8 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 
 			_fake = new FakeAgent(_tableauScene, frame, definition, definition.CultureId,
 				name: "Tableau_" + _charStringId,
-				useFullAgentVisuals: false,
+				tier: FakeAgent.FakeAgentTier.Lod0FullVisuals,
+				bodyPropertiesCode: string.IsNullOrEmpty(_bodyPropertiesCode) ? definition.BodyPropertiesCode : _bodyPropertiesCode,
 				weaponsDrawn: false,
 				equipmentSeed: _equipmentSeed,
 				register: false,

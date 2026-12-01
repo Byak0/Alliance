@@ -19,8 +19,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		private string _idleAction;
 		private string _idleFaceAnim;
 		private string _customAnimation;
-		private int _leftHandWieldedEquipmentIndex;
-		private int _rightHandWieldedEquipmentIndex;
 		private uint _armorColor1;
 		private uint _armorColor2;
 		private int _stanceIndex;
@@ -325,42 +323,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 		}
 
 		[Editor(false)]
-		public int LeftHandWieldedEquipmentIndex
-		{
-			get
-			{
-				return _leftHandWieldedEquipmentIndex;
-			}
-			set
-			{
-				if (value != _leftHandWieldedEquipmentIndex)
-				{
-					_leftHandWieldedEquipmentIndex = value;
-					OnPropertyChanged(value, "LeftHandWieldedEquipmentIndex");
-					SetTextureProviderProperty("LeftHandWieldedEquipmentIndex", value);
-				}
-			}
-		}
-
-		[Editor(false)]
-		public int RightHandWieldedEquipmentIndex
-		{
-			get
-			{
-				return _rightHandWieldedEquipmentIndex;
-			}
-			set
-			{
-				if (value != _rightHandWieldedEquipmentIndex)
-				{
-					_rightHandWieldedEquipmentIndex = value;
-					OnPropertyChanged(value, "RightHandWieldedEquipmentIndex");
-					SetTextureProviderProperty("RightHandWieldedEquipmentIndex", value);
-				}
-			}
-		}
-
-		[Editor(false)]
 		public uint ArmorColor1
 		{
 			get
@@ -478,11 +440,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			if (_charStringId == null) return;
 
 			base.OnUpdate(dt);
-			if ((LeftHandWieldedEquipmentIndex != -1 || RightHandWieldedEquipmentIndex != -1) && !IsRecursivelyVisible())
-			{
-				LeftHandWieldedEquipmentIndex = -1;
-				RightHandWieldedEquipmentIndex = -1;
-			}
 
 			if (IsPlayingCustomAnimations && TextureProvider != null && !(bool)GetTextureProviderProperty("IsPlayingCustomAnimations"))
 			{

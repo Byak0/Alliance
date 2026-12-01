@@ -9,23 +9,15 @@ using static Alliance.Common.Utilities.Logger;
 namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 {
 	/// <summary>
-	/// Scene provider for the preview tableaus, based on CharacterTableau.FirstTimeInit and ThumbnailCacheManager:
-	/// a rented scene belongs to ONE tableau at a time - never shared, which prevents render conflicts.
-	///
-	/// Rental order (per kind of scene):
-	/// 1. Native cached scene when available - inventory only, through ThumbnailCacheManager (like native's first tableau).
-	/// 2. Pooled scene from a previous renter (cleaned by the renter before return).
-	/// 3. New scene, created once and pooled for the whole session (native instead leaks one copy per tableau - see docs/native_limitations.md#tableau-scene-lifetime).
-	///
-	/// Two scene kinds, because the layouts differ:
-	/// - Inventory: the authored inventory_character_scene booth (camera entity, agent_inv/
-	///   horse_inv/banner_inv slots, backdrop, lighting) - for single-character previews
-	///   (AL_CharacterTableau). Marker props are removed after their frames are read.
-	/// - Empty: a bare scene where the renter does its own layout and lighting - for
-	///   multi-agent rows (AL_FormationTableau), which don't fit the booth.
-	///
-	/// Renters must clean their own entities (agents, banner) BEFORE calling ReturnScene.
-	/// Scenes are never destroyed.
+	/// Scene provider for the preview tableaus: a rented scene belongs to ONE tableau at a time
+	/// (never shared - prevents render conflicts).
+	/// Rental order per kind: 
+	/// - the native cached scene when free (inventory only)
+	/// - then pooled scenes
+	/// - then a new scene pooled for the session.
+	/// Two kinds because the layouts differ: Inventory (the authored inventory_character_scene booth, for AL_CharacterTableau) 
+	/// and Empty (bare scene for AL_FormationTableau's multi-agent rows).
+	/// Renters must clean their own entities BEFORE calling ReturnScene. Scenes are never destroyed.
 	/// </summary>
 	public static class AL_CharacterTableauSceneCache
 	{
@@ -148,9 +140,11 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			if (rental.IsNativeCached)
 			{
 				ThumbnailCacheManager.Current?.ReturnCachedInventoryTableauScene();
+				// The wrapper is shared with the manager, which holds its own reference:
+				// nativeobject-manualinvalidate-releases-reference (docs/native_limitations.md).
+				rental.Scene.ManualInvalidate();
 			}
-			// Mirror native's borrow-return (decompiled CharacterTableau.OnFinalize): release our wrapper's native reference.
-			rental.Scene.ManualInvalidate();
+			// Pooled scenes: never ManualInvalidate - we are the sole owner, it would destroy the scene.
 		}
 
 		private static void PrepareInventoryScene(Scene scene)

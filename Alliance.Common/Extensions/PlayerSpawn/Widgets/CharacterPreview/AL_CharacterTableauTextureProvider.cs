@@ -183,22 +183,6 @@ namespace Alliance.Common.Extensions.PlayerSpawn.Widgets.CharacterPreview
 			}
 		}
 
-		public int LeftHandWieldedEquipmentIndex
-		{
-			set
-			{
-				_characterTableau.SetLeftHandWieldedEquipmentIndex(value);
-			}
-		}
-
-		public int RightHandWieldedEquipmentIndex
-		{
-			set
-			{
-				_characterTableau.SetRightHandWieldedEquipmentIndex(value);
-			}
-		}
-
 		public float CustomAnimationWaitDuration
 		{
 			set

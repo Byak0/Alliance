@@ -22,6 +22,18 @@ behaviors that Alliance works around or relies on. It exists so that:
 
 ## A. Limitations & bugs (we pay a workaround)
 
+### nativeobject-manualinvalidate-releases-reference
+`NativeObject.ManualInvalidate()` **releases the managed wrapper's native reference**
+(`DecreaseReferenceCount`) - it does not "mark dirty". The native object dies when its
+refcount reaches zero.
+
+- **Rule**: only call it when giving up ownership of the wrapper. On a shared wrapper one
+  call releases the shared reference - native's `CharacterTableau.OnFinalize` borrow-return
+  does exactly this and survives because the manager holds its own reference.
+- **Affected**: `AL_CharacterTableauSceneCache.ReturnScene` (native-cached rentals only;
+  pooled scenes are never invalidated - sole owner, the scene would die while pooled).
+- **Status**: `verified` (decompiled `TaleWorlds/DotNet/NativeObject.cs`).
+
 ### tableau-scene-lifetime
 Destroying or recreating tableau scenes while list refreshes recreate widgets
 in the same frame deadlocks the render thread on the next `CreateNewScene`/read of that scene.
