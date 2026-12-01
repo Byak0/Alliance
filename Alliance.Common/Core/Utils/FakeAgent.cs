@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Alliance.Common.Patch.Utilities;
 using TaleWorlds.Core;
 using TaleWorlds.Engine;
@@ -16,46 +15,137 @@ using static Alliance.Common.Utilities.Logger;
 namespace Alliance.Common.Core.Utils
 {
 	/// <summary>
-	/// (WIP) 
+	/// (WIP)
 	/// A "fake" agent is a GameEntity dressed as a character, which can move and play raw animation clips.
 	/// Used in cinematics, modding kit previews, revive system, as fake soldier, etc.
 	/// Animation are raw clips driven by <see cref="TickAll"/>.
-	/// Most data used comes from <see cref="AllianceData"/>.
-	/// Fake agents can be created in two ways, chosen once in the constructor:
-	/// - Full visuals (client only, requires a Game, bounded to <see cref="MaxAgentVisualsFakes"/>):
+	/// Most data comes from <see cref="AllianceData"/>.
+	/// Visual fidelity is a LOD tier (see <see cref="FakeAgentTier"/>), chosen once at creation for now:
+	/// - Lod0 FullVisuals (client only, requires a Game, bounded to <see cref="MaxAgentVisualsFakes"/>):
 	///   native AgentVisuals from AgentVisualsData with procedural body, facial animations, native weapon placement.
-	/// - Simple skeleton (default, cheaper cost): 
+	/// - Lod2 SimpleSkeleton (default, cheaper cost):
 	///   a raw skeleton wearing body/clothing meshes + rigid weapons bound once to hand/holster bones.
+	/// (Lod1 NativeBody and Lod3 Impostor come in later slices, then dynamic switching.)
+	/// This file holds the state + facade + tier builders; shared dressing machinery lives
+	/// in FakeAgentHelper.
 	/// </summary>
 	public class FakeAgent
 	{
-		private const string DefaultIdleClip = "inventory_idle";
-		private const string DefaultMountedIdleClip = "horse_rider_stand_1";
-		private const string DefaultMountIdleClip = "horse_stand_1";
-		private const string DefaultMountWalkClip = "horse_walkfast";
-		private const string DefaultMountTrotClip = "horse_gait_trot_2";
-		private const float DefaultWalkSpeed = 1.6f;
-		private const float MaxClipOffset = 0.1f;
-		private const float MaxFastClipOffset = 0.01f;
-		private const float MaxMoveClipOffset = 0.5f;
+		/// <summary>
+		/// Visual fidelity levels of a <see cref="FakeAgent"/>, from richest (Lod0) to cheapest (Lod3).
+		/// For now the tier is chosen once at creation (the constructor maps
+		/// <c>useFullAgentVisuals</c> to Lod0/Lod2); later slices add Lod1/Lod3 and dynamic
+		/// switching driven by the camera distance.
+		/// </summary>
+		public enum FakeAgentTier
+		{
+			/// <summary>Native AgentVisuals pipeline: procedural body with facial animations,
+			/// native weapon placement, morphs, hair/beard. Client only, requires a Game,
+			/// most expensive - bounded by MaxAgentVisualsFakes.</summary>
+			Lod0FullVisuals,
+
+			/// <summary>Native body generator meshes on a plain skeleton: face morphs, skin tone,
+			/// hair/beard applied, but no facial animations. Native BasicCharacterTableau recipe.</summary>
+			Lod1NativeBody,
+
+			/// <summary>Raw skeleton wearing body/clothing meshes + rigid weapons bound to
+			/// hand/holster bones. No face morphs, no hair. Current default.</summary>
+			Lod2SimpleSkeleton,
+
+			/// <summary>Textured billboard plane standing in for the whole agent (rider + mount),
+			/// from pre-generated keyed textures. For distant agents and very large crowds.</summary>
+			Lod3Impostor,
+		}
+
+		// ----- State (fields) -----
+		private GameEntity _body;
+		private GameEntity _mountEntity;
+		private readonly Scene _scene;
+		private bool _registered = true;
+#if !SERVER
+		private TaleWorlds.MountAndBlade.View.AgentVisuals _agentVisuals;
+		private TaleWorlds.MountAndBlade.View.AgentVisuals _mountVisuals;
+#endif
+		private bool _usesAgentVisuals;
+		private bool _usesMountVisuals;
+		private readonly float _walkSpeed;
+		private readonly float _runSpeed;
+		private readonly float _bodyScale;
+		private MatrixFrame _frame;
+		private Vec3? _moveDestination;
+		private float _moveSpeed;
+		private bool _movingWithClip;
+		private bool _followGround;
+		private ClipLooper _riderLoop;
+		private ClipLooper _mountLoop;
+		private readonly string _cultureId;
+		private string _bodyActionSetId;
+		private DefaultClips? _bodyClips;
+		private (DefaultClips Mount, DefaultClips Rider)? _mountedClips;
+		private readonly MatrixFrame? _mountFrame;
+		private readonly int _maxSheathed = DefaultMaxSheathed;
+		private readonly int _lodBiasOverride;
+		private bool _seatedOnMount;
+		/// <summary>The tier this fake was built with (chosen once at creation for now).</summary>
+		private FakeAgentTier _tier;
+		/// <summary>Tick pacing for cheap-vs-near rendering decisions.</summary>
+		private int _tickCounter;
+
+		// ----- Public API (properties) -----
+		public bool IsValid => _body != null && _body.WeakEntity.IsValid && (_mountEntity == null || _mountEntity.WeakEntity.IsValid);
+		public string Name { get; }
+		/// <summary>Current visual fidelity level (see <see cref="FakeAgentTier"/>).</summary>
+		public FakeAgentTier Tier => _tier;
+		/// <summary>Entity carrying the fake's world frame: the mount when mounted, the body otherwise.</summary>
+		public GameEntity Root => MoveRoot;
+		/// <summary>Entity carrying the fake's world frame: the mount when the fake is actually
+		/// seated on it, the body otherwise (unseated preview mounts stand beside the rider).</summary>
+		private GameEntity MoveRoot => _seatedOnMount && _mountEntity != null ? _mountEntity : _body;
+		/// <summary>True when the rider has been re-parented onto its mount's seat.</summary>
+		public bool IsSeatedOnMount => _seatedOnMount;
+		public Skeleton RiderSkeleton => _body?.Skeleton;
+		public string BodyActionSetId => _bodyActionSetId;
+		public bool UsesAgentVisuals => _usesAgentVisuals;
+
+#if !SERVER
+		public TaleWorlds.MountAndBlade.View.AgentVisuals AgentVisuals => _agentVisuals;
+#endif
+
+		public override string ToString() => $"[FakeAgent] '{Name}'";
+
+		// ----- Constants -----
+		internal const string DefaultIdleClip = "inventory_idle";
+		internal const string DefaultMountedIdleClip = "horse_rider_stand_1";
+		internal const string DefaultMountIdleClip = "horse_stand_1";
+		internal const string DefaultMountWalkClip = "horse_walkfast";
+		internal const string DefaultMountTrotClip = "horse_gait_trot_2";
+		internal const float DefaultWalkSpeed = 1.6f;
+		internal const float MaxClipOffset = 0.1f;
+		internal const float MaxFastClipOffset = 0.01f;
+		internal const float MaxMoveClipOffset = 0.5f;
 
 		// Standard action types shared by every humanoid action set
-		private const string BaseIdleAction = "act_inventory_idle";
-		private const string BaseWalkAction = "act_walk_forward_unarmed";
-		private const string BaseRunAction = "act_run_forward_unarmed";
-		private const string HumanActionSet = "as_human_warrior";
+		internal const string BaseIdleAction = "act_inventory_idle";
+		internal const string BaseWalkAction = "act_walk_forward_unarmed";
+		internal const string BaseRunAction = "act_run_forward_unarmed";
+		internal const string HumanActionSet = "as_human_warrior";
 		// Fakes farther than this from the camera tick their clip loopers at a reduced rate
 		private const float FarCameraDistance = 100f;
 		// Neutral adult body type used by TaleWorlds' CharacterSpawner
 		private const string DefaultBodyPropertiesString = "<BodyProperties version=\"4\" age=\"23.16\" weight=\"0.3333\" build=\"0\" key=\"00000C07000000010011111211151111000701000010000000111011000101000000500202111110000000000000000000000000000000000000000000A00000\" />";
+		// Client only: budget for the Lod0 (AgentVisuals) tier.
+		private const int MaxAgentVisualsFakes = 64;
+		// Perf cap for crowds: at most 2 sheathed weapon/ammo meshes per fake (invisible beyond that).
+		private const int DefaultMaxSheathed = 2;
 
 		private static readonly List<FakeAgent> _activeAgents = new List<FakeAgent>();
+		private static int _agentVisualsCount;
 
 		// Cached measured rider seat per mount skeleton.
 		private static readonly Dictionary<string, MatrixFrame> _seatByMountSkeleton = new Dictionary<string, MatrixFrame>();
 
 		/// <summary>The three default clips (idle / walk / run) a skeleton or a rider can play.</summary>
-		private readonly struct DefaultClips
+		internal readonly struct DefaultClips
 		{
 			public DefaultClips(string idle, string walk, string run) { Idle = idle; Walk = walk; Run = run; }
 			public string Idle { get; }
@@ -65,56 +155,6 @@ namespace Alliance.Common.Core.Utils
 			public string Gait(bool fast) => fast ? (Run ?? Walk ?? Idle) : (Walk ?? Idle);
 		}
 
-		private static readonly Dictionary<string, DefaultClips> _bodyClipsByActionSet = new Dictionary<string, DefaultClips>(StringComparer.OrdinalIgnoreCase);
-		private static readonly Dictionary<string, (DefaultClips Mount, DefaultClips Rider)> _mountedClipsByActionSet = new Dictionary<string, (DefaultClips, DefaultClips)>(StringComparer.OrdinalIgnoreCase);
-
-		private static DefaultClips ResolveBodyClips(string actionSetId)
-		{
-			if (string.IsNullOrEmpty(actionSetId)) actionSetId = HumanActionSet;
-			if (!_bodyClipsByActionSet.TryGetValue(actionSetId, out DefaultClips clips))
-			{
-				clips = new DefaultClips(
-					AllianceData.Instance.GetAnimationOfAction(actionSetId, BaseIdleAction) ?? AllianceData.Instance.GetAnimationOfAction(HumanActionSet, BaseIdleAction) ?? DefaultIdleClip,
-					AllianceData.Instance.GetAnimationOfAction(actionSetId, BaseWalkAction) ?? AllianceData.Instance.GetAnimationOfAction(HumanActionSet, BaseWalkAction),
-					AllianceData.Instance.GetAnimationOfAction(actionSetId, BaseRunAction) ?? AllianceData.Instance.GetAnimationOfAction(HumanActionSet, BaseRunAction));
-				_bodyClipsByActionSet[actionSetId] = clips;
-				Log($"[FakeAgent] body clips for '{actionSetId}': idle '{clips.Idle}', walk '{clips.Walk}', run '{clips.Run}'.", LogLevel.Debug);
-			}
-			return clips;
-		}
-
-		// Native paces of the monster_usage movement data: 1 = stand, 2 = walk, 3 = trot,
-		// 4 = canter, 5 = gallop. The fake's run speed (2x walk) matches a trot.
-		private const int UsagePaceStand = 1;
-		private const int UsagePaceWalk = 2;
-		private const int UsagePaceTrot = 3;
-
-		private static (DefaultClips Mount, DefaultClips Rider) ResolveMountedClips(string mountActionSetId, string riderActionSetId, string usageId)
-		{
-			string cacheKey = $"{mountActionSetId}|{riderActionSetId}|{usageId}";
-			if (!_mountedClipsByActionSet.TryGetValue(cacheKey, out (DefaultClips Mount, DefaultClips Rider) resolved))
-			{
-				AllianceData data = AllianceData.Instance;
-				AllianceData.MonsterUsageDefinition usage = data.GetMonsterUsage(usageId);
-				string idleAction = usage?.GetUpperBodyAction(UsagePaceStand);
-				string walkAction = usage?.GetMovementAction(UsagePaceWalk);
-				string runAction = usage?.GetMovementAction(UsagePaceTrot);
-				resolved.Mount = new DefaultClips(
-					data.GetAnimationOfAction(mountActionSetId, idleAction) ?? OptionalClip(DefaultMountIdleClip),
-					data.GetAnimationOfAction(mountActionSetId, walkAction) ?? OptionalClip(DefaultMountWalkClip),
-					data.GetAnimationOfAction(mountActionSetId, runAction) ?? OptionalClip(DefaultMountTrotClip));
-				resolved.Rider = new DefaultClips(
-					data.GetAnimationOfAction(riderActionSetId, idleAction) ?? OptionalClip(DefaultMountedIdleClip),
-					data.GetAnimationOfAction(riderActionSetId, walkAction),
-					data.GetAnimationOfAction(riderActionSetId, runAction));
-				_mountedClipsByActionSet[cacheKey] = resolved;
-				Log($"[FakeAgent] mounted clips for '{cacheKey}': mount (idle '{resolved.Mount.Idle}', walk '{resolved.Mount.Walk}', run '{resolved.Mount.Run}'), rider (idle '{resolved.Rider.Idle}', walk '{resolved.Rider.Walk}', run '{resolved.Rider.Run}').", LogLevel.Debug);
-			}
-			return resolved;
-		}
-
-		/// <summary>Legacy native default clip, accepted only when it actually exists.</summary>
-		private static string OptionalClip(string clipName) => AllianceData.Instance.ClipExists(clipName) ? clipName : null;
 
 		// Shared parent per scene (a mission and a tableau scene can hold fakes at the same time)
 		private static readonly Dictionary<Scene, GameEntity> _roots = new Dictionary<Scene, GameEntity>();
@@ -144,64 +184,6 @@ namespace Alliance.Common.Core.Utils
 			return root;
 		}
 
-		private GameEntity _body;
-		private GameEntity _mountEntity;
-		private readonly Scene _scene;
-		private bool _registered = true;
-#if !SERVER
-		private const int MaxAgentVisualsFakes = 64;
-		private static int _agentVisualsCount;
-		private TaleWorlds.MountAndBlade.View.AgentVisuals _agentVisuals;
-		private TaleWorlds.MountAndBlade.View.AgentVisuals _mountVisuals;
-		private bool _usesAgentVisuals;
-		private bool _usesMountVisuals;
-#endif
-		private readonly float _walkSpeed;
-		private readonly float _runSpeed;
-		private readonly float _bodyScale;
-		private MatrixFrame _frame;
-		private Vec3? _moveDestination;
-		private float _moveSpeed;
-		private bool _movingWithClip;
-		private bool _followGround;
-		private ClipLooper _riderLoop;
-		private ClipLooper _mountLoop;
-		private readonly string _cultureId;
-		private string _bodyActionSetId;
-		private DefaultClips? _bodyClips;
-		private (DefaultClips Mount, DefaultClips Rider)? _mountedClips;
-		/// <summary>Static mount slot for preview fakes (native inventory convention): the mount
-		/// spawns there beside the rider instead of carrying it.</summary>
-		private readonly MatrixFrame? _mountFrame;
-		// Perf cap for crowds: at most 2 sheathed weapon/ammo meshes per fake (invisible beyond that).
-		private const int DefaultMaxSheathed = 2;
-		private readonly int _maxSheathed = DefaultMaxSheathed;
-		private readonly int _lodBiasOverride;
-		private bool _seatedOnMount;
-
-		public bool IsValid => _body != null && _body.WeakEntity.IsValid && (_mountEntity == null || _mountEntity.WeakEntity.IsValid);
-		public string Name { get; }
-
-		/// <summary>Entity carrying the fake's world frame: the mount when mounted, the body otherwise.</summary>
-		public GameEntity Root => MoveRoot;
-
-		/// <summary>The rider's skeleton (raw clip channel / facial animations). Null when invalid.</summary>
-		public Skeleton RiderSkeleton => _body?.Skeleton;
-
-		/// <summary>The rider's action set id (e.g. "as_uruk_warrior") - resolves action-type names
-		/// to this race's own clips (AllianceData.GetAnimationOfAction).</summary>
-		public string BodyActionSetId => _bodyActionSetId;
-
-#if !SERVER
-		/// <summary>Whether the fake was built through the native AgentVisuals pipeline.</summary>
-		public bool UsesAgentVisuals => _usesAgentVisuals;
-
-		/// <summary>The rider's AgentVisuals (wielded weapon indices, AnimationSystem playback).
-		/// Null on the simple-skeleton path.</summary>
-		public TaleWorlds.MountAndBlade.View.AgentVisuals AgentVisuals => _agentVisuals;
-#endif
-
-		public override string ToString() => $"[FakeAgent] '{Name}'";
 
 		/// <summary>Creates a fake agent from a character definition.</summary>
 		/// <param name="cultureId">Pass a culture to use its colors/sigil.</param>
@@ -226,6 +208,7 @@ namespace Alliance.Common.Core.Utils
 			_mountFrame = mountFrame;
 			_lodBiasOverride = lodBiasOverride;
 			_maxSheathed = maxSheathedItems;
+			_tier = useFullAgentVisuals ? FakeAgentTier.Lod0FullVisuals : FakeAgentTier.Lod2SimpleSkeleton;
 
 			if (character == null)
 			{
@@ -233,6 +216,7 @@ namespace Alliance.Common.Core.Utils
 				return;
 			}
 
+			// Shared data: skin/skeleton, monster (speeds, action set), body scale, culture colors.
 			string raceId = character.RaceId;
 			AllianceData.SkinDefinition skin = AllianceData.Instance.GetSkin(raceId, character.IsFemale) ?? AllianceData.Instance.GetSkin(raceId, false);
 			if (string.IsNullOrEmpty(skin?.Skeleton))
@@ -240,66 +224,67 @@ namespace Alliance.Common.Core.Utils
 				Log($"{this}: no skins.xml entry with a skeleton for race '{raceId}' - skipped.", LogLevel.Error);
 				return;
 			}
-
 			AllianceData.MonsterDefinition monster = AllianceData.Instance.GetMonster(raceId);
 			if (monster == null)
 			{
 				Log($"{this}: monster '{raceId}' not found in monsters.xml - skipped.", LogLevel.Error);
 				return;
 			}
-
 			_walkSpeed = monster.WalkingSpeed > 0.01f ? monster.WalkingSpeed : DefaultWalkSpeed;
 			if (monster.WalkingSpeed <= 0.01f)
 			{
 				Log($"{this}: monster '{monster.Id}' has no walking_speed_limit - default {DefaultWalkSpeed} m/s used.", LogLevel.Warning);
 			}
 			_runSpeed = _walkSpeed * 2f;
-
 			_bodyActionSetId = monster.ActionSetId;
-			_bodyClips = ResolveBodyClips(monster.ActionSetId);
+			_bodyClips = FakeAgentHelper.ResolveBodyClips(monster.ActionSetId);
 			_bodyScale = skin.MinScale > 0f ? skin.MinScale : 1f;
 
 			uint color1 = uint.MaxValue;
 			uint color2 = uint.MaxValue;
 			_cultureId = string.IsNullOrEmpty(cultureId) ? character.CultureId : cultureId;
-			BasicCultureObject culture = null;
-			if (cultureId != null && Factions.Instance.AvailableCultures.ContainsKey(cultureId))
-			{
-				culture = Factions.Instance.AvailableCultures[cultureId];
-			}
-			if (culture != null)
+			if (cultureId != null && Factions.Instance.AvailableCultures.TryGetValue(cultureId, out BasicCultureObject culture))
 			{
 				color1 = swapColors ? culture.Color : culture.Color2;
 				color2 = swapColors ? culture.Color2 : culture.Color;
 			}
-			Dictionary<int, string> slotItems = character.SelectRoster(equipmentSeed);
 
+			GenerateVisualsForTier(character, equipmentSeed, skin, monster, bodyPropertiesCode, color1, color2, weaponsDrawn);
+
+			PlayAgentIdle();
+			if (_registered) _activeAgents.Add(this);
+		}
+
+		/// <summary>Builds the visuals at the fake's tier. Lod0 has a budget (<see cref="MaxAgentVisualsFakes"/>)
+		/// and requires a Game: without either, it degrades to Lod2. Later slices add the Lod1/Lod3 cases.</summary>
+		private void GenerateVisualsForTier(AllianceData.CharacterDefinition character, int equipmentSeed, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, string bodyPropertiesCode, uint color1, uint color2, bool weaponsDrawn)
+		{
 #if !SERVER
-			// Full-visuals path first: native AgentVisuals (procedural body, facial animations, native weapon placement).
-			// Each instance is expensive, so their count is limited. Past the limit, fallback to the simple-skeleton path below.
-			if (useFullAgentVisuals && Game.Current != null)
+			if (_tier == FakeAgentTier.Lod0FullVisuals)
 			{
-				if (_agentVisualsCount >= MaxAgentVisualsFakes)
+				if (Game.Current == null)
 				{
-					Log($"{this}: AgentVisuals budget reached ({MaxAgentVisualsFakes}) - raw entity fallback.", LogLevel.Debug);
+					Log($"{this}: no Game - Lod0 unavailable, degrading to Lod2.", LogLevel.Debug);
 				}
-				else if (TryCreateWithAgentVisuals(scene, character, slotItems, bodyPropertiesCode, color1, color2, _cultureId))
+				else if (_agentVisualsCount >= MaxAgentVisualsFakes)
 				{
-					_agentVisualsCount++;
-					TrySetupMountWithAgentVisuals(scene, slotItems, color1, color2);
-					PlayAgentIdle();
-					if (_registered) _activeAgents.Add(this);
-					return;
+					Log($"{this}: AgentVisuals budget reached ({MaxAgentVisualsFakes}) - degrading to Lod2.", LogLevel.Debug);
 				}
+				else
+				{
+					Dictionary<int, string> slotItems = character.SelectRoster(equipmentSeed);
+					if (GenerateVisualsForLod0(character, slotItems, bodyPropertiesCode, color1, color2))
+					{
+						_agentVisualsCount++;
+						TrySetupMountWithAgentVisuals(slotItems, color1, color2);
+						return;
+					}
+				}
+				_tier = FakeAgentTier.Lod2SimpleSkeleton;
 			}
 #endif
-
-			// Simple-skeleton path: a raw skeleton wearing the character's meshes. Relatively cheap, but no facial animations possible.
-			CreateWithSimpleSkeleton(scene, character.SelectResolvedRoster(equipmentSeed), skin, monster, color1, color2, weaponsDrawn);
-			
-			PlayAgentIdle();
-			
-			if (_registered) _activeAgents.Add(this);
+			// Lod2: a raw skeleton wearing the character's meshes. Relatively cheap, but no facial animations possible.
+			GenerateVisualsForLod2(character.SelectResolvedRoster(equipmentSeed), skin, monster, color1, color2, weaponsDrawn);
 		}
 
 		/// <summary>Ticks this fake without the global registry - for owners that created it with
@@ -307,8 +292,8 @@ namespace Alliance.Common.Core.Utils
 		public void TickOnce(float dt, Vec3? cameraOrigin = null) => Tick(dt, cameraOrigin);
 
 #if !SERVER
-		// Full-visuals path: builds the fake through the native AgentVisuals pipeline.
-		private bool TryCreateWithAgentVisuals(Scene scene, AllianceData.CharacterDefinition character, Dictionary<int, string> slotItems, string bodyPropertiesCode, uint color1, uint color2, string cultureId)
+		// Lod0: builds the fake through the native AgentVisuals pipeline (facial animations, native weapon placement).
+		private bool GenerateVisualsForLod0(AllianceData.CharacterDefinition character, Dictionary<int, string> slotItems, string bodyPropertiesCode, uint color1, uint color2)
 		{
 			try
 			{
@@ -342,13 +327,13 @@ namespace Alliance.Common.Core.Utils
 				BodyProperties.FromString(!string.IsNullOrEmpty(bodyPropertiesCode) ? bodyPropertiesCode : DefaultBodyPropertiesString, out BodyProperties bodyProperties);
 				int race = TaleWorlds.Core.FaceGen.GetRaceOrDefault(raceId);
 
-				_body = GameEntity.CreateEmpty(scene, false);
-				GetOrCreateRoot(scene).AddChild(_body);
+				_body = GameEntity.CreateEmpty(_scene, false);
+				GetOrCreateRoot(_scene).AddChild(_body);
 				_body.SetGlobalFrame(_frame);
 
 				// Culture banner: banner items in the equipment render with the culture's sigils,
 				// re-tinted with the (possibly swapped) side colors like the teams' banners.
-				Banner banner = BannerToCultureHelper.GetBannerFromCulture(cultureId, color1, color2);
+				Banner banner = BannerToCultureHelper.GetBannerFromCulture(_cultureId, color1, color2);
 
 				AgentVisualsData data = new AgentVisualsData()
 					.Equipment(equipment)
@@ -360,7 +345,7 @@ namespace Alliance.Common.Core.Utils
 					.Entity(_body)
 					.ActionSet(actionSet)
 					.ActionCode(ActionIndexCache.act_inventory_idle_start)
-					.Scene(scene)
+					.Scene(_scene)
 					.Monster(monster)
 					.Banner(banner)
 					.ClothColor1(color1)
@@ -393,7 +378,7 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		private bool TrySetupMountWithAgentVisuals(Scene scene, Dictionary<int, string> slotItems, uint color1, uint color2)
+		private bool TrySetupMountWithAgentVisuals(Dictionary<int, string> slotItems, uint color1, uint color2)
 		{
 			try
 			{
@@ -407,9 +392,9 @@ namespace Alliance.Common.Core.Utils
 				Monster mountMonster = mountItem.HorseComponent.Monster;
 				if (mountMonster == null) return false;
 
-				_mountEntity = GameEntity.CreateEmpty(scene, false);
+				_mountEntity = GameEntity.CreateEmpty(_scene, false);
 				_mountEntity.Name = "MountEntity";
-				GetOrCreateRoot(scene).AddChild(_mountEntity);
+				GetOrCreateRoot(_scene).AddChild(_mountEntity);
 				MatrixFrame mountSpawnFrame = _mountFrame ?? _frame;
 				_mountEntity.SetGlobalFrame(mountSpawnFrame);
 
@@ -424,7 +409,7 @@ namespace Alliance.Common.Core.Utils
 					.Entity(_mountEntity)
 					.ActionSet(MBGlobals.GetActionSet(mountMonster.ActionSetCode))
 					.ActionCode(ActionIndexCache.act_none)
-					.Scene(scene)
+					.Scene(_scene)
 					.Monster(mountMonster)
 					.ClothColor1(color1)
 					.ClothColor2(color2)
@@ -445,7 +430,7 @@ namespace Alliance.Common.Core.Utils
 				// the measured seat is cached per mount skeleton.
 				AllianceData.MonsterDefinition mountDefinition = AllianceData.Instance.GetMonster(mountMonster.StringId);
 				string mountSkeletonName = AllianceData.Instance.GetSkeletonForActionSet(mountMonster.ActionSetCode);
-				_mountedClips = ResolveMountedClips(mountMonster.ActionSetCode, _bodyActionSetId, mountDefinition?.MonsterUsage ?? mountMonster.MonsterUsage);
+				_mountedClips = FakeAgentHelper.ResolveMountedClips(mountMonster.ActionSetCode, _bodyActionSetId, mountDefinition?.MonsterUsage ?? mountMonster.MonsterUsage);
 				PlayMountClip(_mountedClips.Value.Mount.Idle, loop: true);
 				if (_mountFrame.HasValue)
 				{
@@ -485,12 +470,13 @@ namespace Alliance.Common.Core.Utils
 			_mountVisuals = null;
 		}
 #endif
-				
-		private void CreateWithSimpleSkeleton(Scene scene, Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
+		// Lod2: a raw skeleton wearing the character's meshes (body/clothing according to the skin,
+		// weapons on hand/holster bones, mount beside or under the rider).
+		private void GenerateVisualsForLod2(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
 		{
-			_body = GameEntity.CreateEmpty(scene, true, false, false);
-			GetOrCreateRoot(scene).AddChild(_body);
-			_body.SetGlobalFrame(ApplyBodyScale(_frame));
+			_body = GameEntity.CreateEmpty(_scene, true, false, false);
+			GetOrCreateRoot(_scene).AddChild(_body);
+			_body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(_frame, _bodyScale));
 			try
 			{
 				_body.CreateSimpleSkeleton(skin.Skeleton);
@@ -509,7 +495,7 @@ namespace Alliance.Common.Core.Utils
 		private void Dress(Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn, string cultureId)
 		{
 			// Add body meshes (head, body, hands, legs, underwear) according to the visible skin mask.
-			AddBodyMeshes(skin, VisibleSkinMask(roster));
+			AddBodyMeshes(skin, FakeAgentHelper.VisibleSkinMask(roster));
 
 			AllianceData.ItemDefinition mountItem = null;
 			AllianceData.ItemDefinition harnessItem = null;
@@ -517,7 +503,7 @@ namespace Alliance.Common.Core.Utils
 			AllianceData.ItemDefinition offHand = null;
 			HashSet<string> usedHolsters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 			// Find the drawn weapon and shield (if any) to place them in hand, the rest will be sheathed.
-			if (weaponsDrawn) (mainHand, offHand) = ElectDrawnWeapons(roster);
+			if (weaponsDrawn) (mainHand, offHand) = FakeAgentHelper.ElectDrawnWeapons(roster);
 
 			// Items with has_lower_holster_priority claim their holster after the others.
 			List<AllianceData.ItemDefinition> lowerHolsterPriority = new List<AllianceData.ItemDefinition>();
@@ -569,16 +555,6 @@ namespace Alliance.Common.Core.Utils
 			else AddMeshToSkeleton(_body, item.MeshName, color1, color2, 1, item, cultureId);
 		}
 
-		private static SkinMask VisibleSkinMask(Dictionary<int, AllianceData.ItemDefinition> roster)
-		{
-			SkinMask mask = SkinMask.AllVisible;
-			foreach (AllianceData.ItemDefinition item in roster.Values)
-			{
-				if (item.HasArmor) mask &= item.MeshesMask;
-			}
-			return mask;
-		}
-
 		private void AddBodyMeshes(AllianceData.SkinDefinition skin, SkinMask mask)
 		{
 			uint noTint = uint.MaxValue;
@@ -593,35 +569,16 @@ namespace Alliance.Common.Core.Utils
 			if (mask.HasAnyFlag(SkinMask.LegsVisible)) AddMeshToSkeleton(_body, skin.Legs, noTint, noTint, 3);
 		}
 
-		// One weapon per hand when drawn: first weapon to the main hand, shield to the off-hand.
-		// MP rosters never pair shields with two-handed setups, so a present shield is always wielded.
-		private static (AllianceData.ItemDefinition MainHand, AllianceData.ItemDefinition OffHand) ElectDrawnWeapons(Dictionary<int, AllianceData.ItemDefinition> roster)
-		{
-			AllianceData.ItemDefinition mainHand = null;
-			AllianceData.ItemDefinition offHand = null;
-			for (int slot = (int)EquipmentIndex.Weapon0; slot <= (int)EquipmentIndex.ExtraWeaponSlot; slot++)
-			{
-				if (!roster.TryGetValue(slot, out AllianceData.ItemDefinition item)) continue;
-				if (item.Kind == AllianceData.ItemKind.Ammo || item.Kind == AllianceData.ItemKind.Banner) continue;
-				if (item.IsOffHand)
-				{
-					offHand ??= item;
-				}
-				else mainHand ??= item;
-			}
-			return (mainHand, offHand);
-		}
-
 		private void AttachWeapon(AllianceData.ItemDefinition item, string skeletonName, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool drawn, HashSet<string> usedHolsters, string cultureId)
 		{
-			AllianceData.HolsterDefinition holster = ResolveHolster(item, usedHolsters);
+			AllianceData.HolsterDefinition holster = FakeAgentHelper.ResolveHolster(item, usedHolsters);
 			if (holster != null) usedHolsters.Add(holster.Id);
 			bool isAmmo = item.Kind == AllianceData.ItemKind.Ammo;
 
 			if (!drawn && holster != null)
 			{
-				string sheathMesh = SheathedMeshOf(item);
-				string mesh = isAmmo ? sheathMesh : FirstNonEmpty(sheathMesh, item.MeshName);
+				string sheathMesh = FakeAgentHelper.SheathedMeshOf(item);
+				string mesh = isAmmo ? sheathMesh : FakeAgentHelper.FirstNonEmpty(sheathMesh, item.MeshName);
 				AttachSheathed(mesh, holster, item, monster, skeletonName, color1, color2, cultureId);
 				return;
 			}
@@ -633,26 +590,6 @@ namespace Alliance.Common.Core.Utils
 			AttachHandHeldWeapon(item, skeletonName, monster, color1, color2, cultureId);
 		}
 
-		// Get the first free compatible holster from the list
-		private static AllianceData.HolsterDefinition ResolveHolster(AllianceData.ItemDefinition item, HashSet<string> usedHolsters)
-		{
-			foreach (string holsterId in item.Holsters)
-			{
-				AllianceData.HolsterDefinition holster = AllianceData.Instance.GetHolster(holsterId);
-				if (holster != null && !usedHolsters.Contains(holster.Id)) return holster;
-			}
-			return null;
-		}
-
-		private static string SheathedMeshOf(AllianceData.ItemDefinition item)
-		{
-			return FirstNonEmpty(item.HolsterWithWeaponMesh, item.HolsterMesh);
-		}
-
-		private static string FirstNonEmpty(string a, string b)
-		{
-			return !string.IsNullOrEmpty(a) ? a : b;
-		}
 
 		private void AttachSheathed(string meshName, AllianceData.HolsterDefinition holster, AllianceData.ItemDefinition item, AllianceData.MonsterDefinition monster, string skeletonName, uint color1, uint color2, string cultureId)
 		{
@@ -663,68 +600,7 @@ namespace Alliance.Common.Core.Utils
 
 		private static readonly Dictionary<string, MatrixFrame> _holsterFrameCache = new Dictionary<string, MatrixFrame>(StringComparer.OrdinalIgnoreCase);
 		private static readonly HashSet<string> _holsterLookupWarned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-		private static readonly Dictionary<string, MatrixFrame> _holsterRigCorrectionCache = new Dictionary<string, MatrixFrame>(StringComparer.OrdinalIgnoreCase);
 
-		/// <summary>Returns the matrix frame for the given holster.</summary>
-		private static MatrixFrame HolsterRigCorrection(AllianceData.HolsterDefinition holster)
-		{
-			if (holster == null || string.IsNullOrEmpty(holster.Group) || string.IsNullOrEmpty(holster.Skeleton)) return MatrixFrame.Identity;
-			if (_holsterRigCorrectionCache.TryGetValue(holster.Id, out MatrixFrame cached)) return cached;
-
-			MatrixFrame correction = MatrixFrame.Identity;
-			try
-			{
-				AllianceData data = AllianceData.Instance;
-				AllianceData.HolsterDefinition anchor = null;
-				int anchorUsage = data.GetHolsterRigUsage(holster.Skeleton);
-				int anchorPrefix = 0;
-				foreach (AllianceData.HolsterDefinition sibling in data.GetHolstersOfGroup(holster.Group))
-				{
-					if (ReferenceEquals(sibling, holster)) continue;
-					if (string.IsNullOrEmpty(sibling.Skeleton) || string.Equals(sibling.Skeleton, holster.Skeleton, StringComparison.OrdinalIgnoreCase)) continue;
-					int prefix = CommonPrefixLength(sibling.Id, holster.Id);
-					if (prefix <= 0) continue;
-					int usage = data.GetHolsterRigUsage(sibling.Skeleton);
-					if (usage > anchorUsage || (usage == anchorUsage && prefix > anchorPrefix))
-					{
-						anchor = sibling;
-						anchorUsage = usage;
-						anchorPrefix = prefix;
-					}
-				}
-				if (anchor != null)
-				{
-					int anchorIndex = MBItem.GetItemHolsterIndex(anchor.Id);
-					int ownIndex = MBItem.GetItemHolsterIndex(holster.Id);
-					if (anchorIndex >= 0 && ownIndex >= 0)
-					{
-						MatrixFrame anchorFrame = MBItem.GetHolsterFrameByIndex(anchorIndex);
-						MatrixFrame ownFrame = MBItem.GetHolsterFrameByIndex(ownIndex);
-						// Native frames can come back unfilled: Inverse() then both pops AssertFilled
-						// ("rotation.s.w/f.w/u.w == 0.0f", MatrixFrame.cs) and computes a wrong inverse.
-						// Normalize both frames before the transform.
-						anchorFrame.Fill();
-						ownFrame.Fill();
-						correction = anchorFrame.TransformToParent(ownFrame.Inverse());
-					}
-				}
-			}
-			catch (Exception ex)
-			{
-				Log($"[FakeAgent] rig correction for holster '{holster.Id}' failed ({ex.Message}).", LogLevel.Warning);
-				correction = MatrixFrame.Identity;
-			}
-			_holsterRigCorrectionCache[holster.Id] = correction;
-			return correction;
-		}
-
-		private static int CommonPrefixLength(string a, string b)
-		{
-			int length = Math.Min(a?.Length ?? 0, b?.Length ?? 0);
-			int i = 0;
-			while (i < length && a[i] == b[i]) i++;
-			return i;
-		}
 
 		private void AttachOnRootFrame(MetaMesh mesh, AllianceData.HolsterDefinition holster, AllianceData.MonsterDefinition monster, string skeletonName, Vec3 shift)
 		{
@@ -748,11 +624,11 @@ namespace Alliance.Common.Core.Utils
 				}
 				MatrixFrame finalFrame = holsterFrame;
 				finalFrame.origin += holsterFrame.rotation.TransformToParent(shift);
-				finalFrame = UnscaleWeaponFrame(finalFrame);
+				finalFrame = FakeAgentHelper.UnscaleFrame(finalFrame, _bodyScale);
 				// Compose the holster rig's bind pose (see HolsterRigCorrection).
-				finalFrame = HolsterRigCorrection(holster).TransformToParent(finalFrame);
+				finalFrame = FakeAgentHelper.HolsterRigCorrection(holster).TransformToParent(finalFrame);
 				string holsterBone = AllianceData.Instance.GetHolsterBone(holster.Id);
-				string monsterBone = HolsterBoneOnMonster(monster, holsterBone);
+				string monsterBone = FakeAgentHelper.HolsterBoneOnMonster(monster, holsterBone);
 				sbyte bone = 0;
 				if (!string.IsNullOrEmpty(monsterBone))
 				{
@@ -768,44 +644,16 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		/// <summary> Get the skeleton bone corresponding to the item_holsters's bone.</summary>
-		private static string HolsterBoneOnMonster(AllianceData.MonsterDefinition monster, string holsterBone)
-		{
-			switch (holsterBone)
-			{
-				case "biped_thorax": return monster?.ThoraxBone;
-				case "biped_abdomen": return monster?.SpineLowerBone;
-				case "biped_item_r": return monster?.MainHandItemBone;
-				case "biped_item_l": return monster?.OffHandItemBone;
-				case "biped_forearm1_l": return monster?.OffHandItemSecondaryBone;
-				case "biped_forearm1_r": return monster?.OffHandItemSecondaryBone?.Replace("l_", "r_");
-				default: return holsterBone;
-			}
-		}
-
-		private const float DegToRad = 0.017453292f;
-
-		// The local frame of an item, based on its defined position/rotation in the XML.
-		private static MatrixFrame WeaponFrameOf(AllianceData.ItemDefinition item)
-		{
-			Vec3 position = item.WeaponPosition;
-			Vec3 rotation = item.WeaponRotation;
-			if (position.LengthSquared < 0.0001f && rotation.LengthSquared < 0.0001f) return MatrixFrame.Identity;
-			Mat3 rot = Mat3.Identity;
-			// Native euler convention (Mat3.ApplyEulerAngles): x -> side, y -> forward, z -> up.
-			rot.ApplyEulerAngles(rotation * DegToRad);
-			return new MatrixFrame(rot, position);
-		}
 
 		// Drawn weapons follow the hand item bone; shields the off-hand secondary one.
 		private void AttachHandHeldWeapon(AllianceData.ItemDefinition item, string skeletonName, AllianceData.MonsterDefinition monster, uint color1, uint color2, string cultureId)
 		{
 			bool offHand = item.IsOffHand;
 			sbyte bone = offHand
-				? ResolveBone(skeletonName,
+				? FakeAgentHelper.ResolveBone(skeletonName,
 					item.NativeFlags.HasFlag(ItemFlags.ForceAttachOffHandSecondaryItemBone) ? monster?.OffHandItemSecondaryBone : null,
 					monster?.OffHandItemBone)
-				: ResolveBone(skeletonName, monster?.MainHandItemBone);
+				: FakeAgentHelper.ResolveBone(skeletonName, monster?.MainHandItemBone);
 			if (bone < 0)
 			{
 				Log($"{this}: no item bone for weapon '{item.MeshName}' - skipped.", LogLevel.Error);
@@ -814,7 +662,7 @@ namespace Alliance.Common.Core.Utils
 			MetaMesh mesh = GetMesh(item, item.MeshName, color1, color2, cultureId);
 			if (mesh == null) return;
 			// The authored Weapon frame orients the grip in the hand.
-			mesh.Frame = UnscaleWeaponFrame(WeaponFrameOf(item));
+			mesh.Frame = FakeAgentHelper.UnscaleFrame(FakeAgentHelper.WeaponFrameOf(item), _bodyScale);
 			_body.Skeleton.AddComponentToBone(bone, mesh);
 		}
 
@@ -862,8 +710,8 @@ namespace Alliance.Common.Core.Utils
 				sheathMesh?.SetLodBias(1);
 				if (teamColored)
 				{
-					ApplyTeamColor(weaponMesh, color1, color2);
-					ApplyTeamColor(sheathMesh, color1, color2);
+					FakeAgentHelper.ApplyTeamColor(weaponMesh, color1, color2);
+					FakeAgentHelper.ApplyTeamColor(sheathMesh, color1, color2);
 				}
 
 				if (!drawn && holster != null)
@@ -878,17 +726,17 @@ namespace Alliance.Common.Core.Utils
 				if (drawn && holster != null && holster.ShowHolsterWhenDrawn && view.HolsterMesh != null)
 				{
 					MetaMesh holsterMesh = view.HolsterMesh.CreateCopy();
-					if (teamColored) ApplyTeamColor(holsterMesh, color1, color2);
+					if (teamColored) FakeAgentHelper.ApplyTeamColor(holsterMesh, color1, color2);
 					AttachOnRootFrame(holsterMesh, holster, monster, skeletonName, itemObject.HolsterPositionShift);
 				}
-				sbyte bone = ResolveBone(skeletonName, monster?.MainHandItemBone);
+				sbyte bone = FakeAgentHelper.ResolveBone(skeletonName, monster?.MainHandItemBone);
 				if (weaponMesh == null || bone < 0)
 				{
 					Log($"{this}: crafted weapon '{item.Id}' cannot be wielded - skipped.", LogLevel.Warning);
 					return;
 				}
 				// Crafted meshes are authored at the race's final size (troll hammer...) - they must not inherit the body's entity scale.
-				weaponMesh.Frame = UnscaleWeaponFrame(weaponMesh.Frame);
+				weaponMesh.Frame = FakeAgentHelper.UnscaleFrame(weaponMesh.Frame, _bodyScale);
 				_body.Skeleton.AddComponentToBone(bone, weaponMesh);
 			}
 			catch (Exception ex)
@@ -902,23 +750,6 @@ namespace Alliance.Common.Core.Utils
 		{
 		}
 #endif
-
-		/// <summary>Native team coloring (AgentVisuals.AddTeamColorToMesh): per-sub-mesh colors +
-		/// the double-colormap shader flag on a material copy, skipping meshes tagged no_team_color.</summary>
-		private static void ApplyTeamColor(MetaMesh mesh, uint color1, uint color2)
-		{
-			if (mesh == null) return;
-			for (int i = 0; i < mesh.MeshCount; i++)
-			{
-				Mesh subMesh = mesh.GetMeshAtIndex(i);
-				if (subMesh == null || subMesh.HasTag("no_team_color")) continue;
-				subMesh.Color = color1;
-				subMesh.Color2 = color2;
-				Material material = subMesh.GetMaterial().CreateCopy();
-				material.AddMaterialShaderFlag("use_double_colormap_with_mask_texture", showErrors: false);
-				subMesh.SetMaterial(material);
-			}
-		}
 
 		/// <summary>Creates the mount from the roster's Horse (+HorseHarness) items.
 		/// The rider is re-parented onto it with its frame pinned to the mount's rider-sit bone
@@ -986,7 +817,7 @@ namespace Alliance.Common.Core.Utils
 			GetOrCreateRoot(_body.Scene).AddChild(_mountEntity);
 			MatrixFrame mountSpawnFrame = _mountFrame ?? _frame;
 			_mountEntity.SetGlobalFrame(mountSpawnFrame);
-			_mountedClips = ResolveMountedClips(mountMonster.ActionSetId, _bodyActionSetId, mountMonster.MonsterUsage);
+			_mountedClips = FakeAgentHelper.ResolveMountedClips(mountMonster.ActionSetId, _bodyActionSetId, mountMonster.MonsterUsage);
 			PlayMountClip(_mountedClips.Value.Mount.Idle, loop: true);
 			if (_mountFrame.HasValue)
 			{
@@ -1020,7 +851,7 @@ namespace Alliance.Common.Core.Utils
 				_seatByMountSkeleton[mountSkeletonName] = sitFrame;
 			}
 			riderLocal.origin = sitFrame.origin;
-			riderLocal = ApplyBodyScale(riderLocal);
+			riderLocal = FakeAgentHelper.ScaleFrame(riderLocal, _bodyScale);
 			try
 			{
 				// Re-parent the rider onto the mount (the mount becomes the new root).
@@ -1040,7 +871,7 @@ namespace Alliance.Common.Core.Utils
 		/// cloth textured with the culture's sigils/colors - like any native held weapon.</summary>
 		private void AttachBanner(AllianceData.ItemDefinition item, string skeletonName, AllianceData.MonsterDefinition monster, uint color1, uint color2, string cultureId)
 		{
-			sbyte bone = ResolveBone(skeletonName, monster?.OffHandItemBone, monster?.MainHandItemBone);
+			sbyte bone = FakeAgentHelper.ResolveBone(skeletonName, monster?.OffHandItemBone, monster?.MainHandItemBone);
 			if (bone < 0)
 			{
 				Log($"{this}: no hand bone for banner '{item.MeshName}' - skipped.", LogLevel.Warning);
@@ -1048,7 +879,7 @@ namespace Alliance.Common.Core.Utils
 			}
 			MetaMesh mesh = GetMesh(item, item.MeshName, color1, color2, cultureId);
 			if (mesh == null) return;
-			mesh.Frame = UnscaleWeaponFrame(WeaponFrameOf(item));
+			mesh.Frame = FakeAgentHelper.UnscaleFrame(FakeAgentHelper.WeaponFrameOf(item), _bodyScale);
 			_body.Skeleton.AddComponentToBone(bone, mesh);
 #if !SERVER
 			ApplyCultureBannerTexture(mesh, cultureId, color1, color2);
@@ -1060,7 +891,7 @@ namespace Alliance.Common.Core.Utils
 #if !SERVER
 		private void ApplyCultureBannerTexture(MetaMesh mesh, string cultureId, uint color1, uint color2)
 		{
-			Banner banner = BannerToCultureHelper.GetBannerFromCulture(cultureId, color1, color2);
+			Banner banner = BannerToCultureHelper.GetBannerFromCulture(_cultureId, color1, color2);
 			if (banner == null)
 			{
 				Log($"{this}: no banner design for culture '{cultureId}' - banner stays untextured.", LogLevel.Warning);
@@ -1095,21 +926,6 @@ namespace Alliance.Common.Core.Utils
 		}
 #endif
 
-		/// <summary>First bone index resolved from the candidate names (-1 when none).</summary>
-		private static sbyte ResolveBone(string skeletonName, string boneName1, string boneName2 = null)
-		{
-			foreach (string name in new[] { boneName1, boneName2 })
-			{
-				if (string.IsNullOrEmpty(name)) continue;
-				try
-				{
-					sbyte bone = Skeleton.GetBoneIndexFromName(skeletonName, name);
-					if (bone >= 0) return bone;
-				}
-				catch { }
-			}
-			return -1;
-		}
 
 		private void AddMeshToSkeleton(GameEntity entity, string meshName, uint color1, uint color2, int lodBias = 0, AllianceData.ItemDefinition item = null, string cultureId = null)
 		{
@@ -1143,7 +959,7 @@ namespace Alliance.Common.Core.Utils
 #endif
 			if (item != null && item.NativeFlags.HasFlag(ItemFlags.UseTeamColor))
 			{
-				ApplyTeamColor(mesh, color1, color2);
+				FakeAgentHelper.ApplyTeamColor(mesh, color1, color2);
 			}
 			return mesh;
 		}
@@ -1172,58 +988,16 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		/// <summary>Entity carrying the fake's world frame: the mount when mounted, the body otherwise.</summary>
-		/// <summary>Entity carrying the fake's world frame: the mount when the fake is actually
-		/// seated on it, the body otherwise (unseated preview mounts stand beside the rider).</summary>
-		private GameEntity MoveRoot => _seatedOnMount && _mountEntity != null ? _mountEntity : _body;
-
-		/// <summary>True when the rider has been re-parented onto its mount's seat.</summary>
-		public bool IsSeatedOnMount => _seatedOnMount;
-
 		public void PlayClip(string clipName, float speed = 1f, bool loop = false, float maxStartOffset = MaxClipOffset)
 		{
-			PlayClipOn(_body?.Skeleton, ref _riderLoop, clipName, speed, loop, "", maxStartOffset);
+			FakeAgentHelper.PlayClipOn(_body?.Skeleton, ref _riderLoop, clipName, speed, loop, "", maxStartOffset);
 		}
 
 		public void PlayMountClip(string clipName, float speed = 1f, bool loop = false, float maxStartOffset = MaxClipOffset)
 		{
-			PlayClipOn(_mountEntity?.Skeleton, ref _mountLoop, clipName, speed, loop, "mount ", maxStartOffset);
+			FakeAgentHelper.PlayClipOn(_mountEntity?.Skeleton, ref _mountLoop, clipName, speed, loop, "mount ", maxStartOffset);
 		}
 
-		private void PlayClipOn(Skeleton skeleton, ref ClipLooper looper, string clipName, float speed, bool loop, string logPrefix, float maxStartOffset)
-		{
-			if (skeleton == null || string.IsNullOrEmpty(clipName)) return;
-			float randomizedStart = MBRandom.RandomFloat * (speed != 1f ? MaxFastClipOffset : maxStartOffset);
-			try
-			{
-				skeleton.SetAnimationAtChannel(clipName, 0, speed > 0f ? speed : 1f, -1, randomizedStart);
-			}
-			catch (Exception ex)
-			{
-				Log($"{this}: {logPrefix}clip '{clipName}' failed ({ex.Message}).", LogLevel.Error);
-				return;
-			}
-			looper.Set(clipName, speed, loop, randomizedStart);
-		}
-
-		/// <summary>Bakes the race scale into a frame (unmounted bodies only - mounted riders are
-		/// scaled through their local frame under the mount).</summary>
-		private MatrixFrame ApplyBodyScale(MatrixFrame frame)
-		{
-			if (_bodyScale == 1f) return frame;
-			frame.rotation = frame.rotation * _bodyScale;
-			return frame;
-		}
-
-		/// <summary>Weapon meshes must not scale with the race's scale (e.g. the troll hammer):
-		/// Since we inevitably apply the race's scale to the weapon when attaching it to the skeleton,
-		/// we must counter-scale it to get the correct size.</summary>
-		private MatrixFrame UnscaleWeaponFrame(MatrixFrame frame)
-		{
-			if (_bodyScale == 1f) return frame;
-			frame.rotation = frame.rotation * (1f / _bodyScale);
-			return frame;
-		}
 
 		private void PlayAgentIdle()
 		{
@@ -1259,14 +1033,14 @@ namespace Alliance.Common.Core.Utils
 				string riderGait = rider.Gait(fast);
 				if (!string.IsNullOrEmpty(riderGait)) { PlayClip(riderGait, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; }
 				else if (!string.IsNullOrEmpty(moveClip) && AllianceData.Instance.ClipExists(moveClip)) { PlayClip(moveClip, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; }
-				else { string gait = (_bodyClips ?? ResolveBodyClips(HumanActionSet)).Gait(fast); if (!string.IsNullOrEmpty(gait)) { PlayClip(gait, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; } }
+				else { string gait = (_bodyClips ?? FakeAgentHelper.ResolveBodyClips(HumanActionSet)).Gait(fast); if (!string.IsNullOrEmpty(gait)) { PlayClip(gait, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; } }
 
 				string mountGait = !string.IsNullOrEmpty(mountMoveClip) ? mountMoveClip : mount.Gait(fast);
 				if (!string.IsNullOrEmpty(mountGait)) { PlayMountClip(mountGait, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; }
 			}
 			else
 			{
-				DefaultClips clips = _bodyClips ?? ResolveBodyClips(HumanActionSet);
+				DefaultClips clips = _bodyClips ?? FakeAgentHelper.ResolveBodyClips(HumanActionSet);
 				string gait = !string.IsNullOrEmpty(moveClip) && AllianceData.Instance.ClipExists(moveClip) ? moveClip : clips.Gait(fast);
 				if (!string.IsNullOrEmpty(gait)) { PlayClip(gait, loop: true, maxStartOffset: MaxMoveClipOffset); hasMove = true; }
 			}
@@ -1278,7 +1052,7 @@ namespace Alliance.Common.Core.Utils
 		{
 			_moveDestination = null;
 			_frame = frame;
-			MoveRoot?.SetGlobalFrame(_seatedOnMount ? frame : ApplyBodyScale(frame));
+			MoveRoot?.SetGlobalFrame(_seatedOnMount ? frame : FakeAgentHelper.ScaleFrame(frame, _bodyScale));
 		}
 
 		// Requires the full-visuals path; simple-skeleton fakes cannot play facial
@@ -1370,10 +1144,8 @@ namespace Alliance.Common.Core.Utils
 
 			// Idle fakes keep a constant frame - only touching the transform when it changes
 			// removes a native call per idle fake per frame.
-			if (moved) MoveRoot?.SetGlobalFrame(_seatedOnMount ? _frame : ApplyBodyScale(_frame), false);
+			if (moved) MoveRoot?.SetGlobalFrame(_seatedOnMount ? _frame : FakeAgentHelper.ScaleFrame(_frame, _bodyScale), false);
 		}
-
-		private int _tickCounter;
 
 		/// <summary>Ticks every active fake agent (the only simulation entry point, to avoid double-ticking).
 		/// <paramref name="cameraOrigin"/> lets far-away fakes tick their clip loopers at quarter rate.</summary>
@@ -1458,7 +1230,7 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		private struct ClipLooper
+		internal struct ClipLooper
 		{
 			private string _clipName;
 			private float _speed;
