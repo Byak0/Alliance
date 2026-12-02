@@ -185,6 +185,23 @@ copies per content module (duplicated content).
 - **Status**: `verified` (decompiled `MBObjectManager`, `EditorGame`, CustomBattle `CustomGame`;
   popups observed in the kit CB launch).
 
+### kit-mission-assert-popups
+The kit build pops a batch of **non-crashing, editor-only** asserts in benchmark/custom-battle
+missions. Some of these have been patched out, but some comes directly from the C++ engine.
+
+- **Observed asserts**: `animation_clip_` (Agent_anim_system.cpp) - a raw clip ends with no
+  clip to continue to; `is_any_quats_sampled()` / `is_quat_sampled(i)` /
+  `is_quat_sampled(bone_index)` / `out_quats[...].is_unit()` (rglAnimation_clip.h,
+  rglSkeleton_anim.cpp) - clip sampling at the first tick of a fake's idle in a mission
+  context; `Face cache should have been created at this point` (Face_mesh.cpp) - faceless
+  player troop (the MP template `mp_character` has no regular troop class; use the native CB
+  commander `commander_1` as the player).
+- **Workaround**: [`Tools/AssertAutoIgnore.exe`](https://github.com/poheniks/AssertAutoIgnore) closes the popups automatically; the automated
+  benchmark pipeline runs it before the host launch.
+- **Affected**: `Alliance.Editor/Benchmarking/` (benchmark missions), kit previews.
+- **Status**: `verified` (observed repeatedly in benchmark launches; root causes are various, not
+  investigated further by decision - only in the modding kit, players unaffected).
+
 ---
 
 ## B. Native behaviors we rely on (documented, no workaround)

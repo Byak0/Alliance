@@ -41,7 +41,7 @@ namespace Alliance.Common.Core.Utils
 
 			/// <summary>Raw skeleton wearing body/clothing meshes + rigid weapons bound to
 			/// hand/holster bones. No morph key (hair/beard require facegen, the skin defines
-			/// none). Cheap, unlimited.</summary>
+			/// none). Relatively cheap, unlimited.</summary>
 			Lod1SimpleSkeleton,
 
 			/// <summary>Textured billboard plane standing in for the whole agent (rider + mount),

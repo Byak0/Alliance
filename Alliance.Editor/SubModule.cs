@@ -16,6 +16,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using TaleWorlds.InputSystem;
+using TaleWorlds.Localization;
 using TaleWorlds.ModuleManager;
 using TaleWorlds.MountAndBlade;
 using static Alliance.Common.Utilities.Logger;
@@ -56,6 +57,20 @@ namespace Alliance.Editor
 
 			EditorToolsManager.EditorTools = new EditorTools();
 
+			// "Alliance Benchmark" main-menu entry: a custom-battle clone that bypasses the troop
+			// selection and launches a scene directly (see AllianceBenchmarkGameManager).
+			TaleWorlds.MountAndBlade.Module.CurrentModule.AddInitialStateOption(new InitialStateOption(
+				"AllianceBenchmark",
+				new TextObject("{=Q2zJhbde}Alliance Benchmark"),
+				5001,
+				delegate
+				{
+					MBGameManager.StartNewGame(new Benchmarking.AllianceBenchmarkGameManager());
+				},
+				() => (false, null),
+				null,
+				null));
+
 			Log("Alliance.Editor initialized", LogLevel.Debug);
 		}
 
@@ -64,6 +79,8 @@ namespace Alliance.Editor
 			mission.AddMissionBehavior(new CoreBehavior());
 			mission.AddMissionBehavior(new AdvancedCombatBehavior());
 			mission.AddMissionBehavior(new CinematicView());
+			// Benchmark crowd harness - inert unless Insert is pressed.
+			mission.AddMissionBehavior(new Benchmarking.AllianceBenchmarkMissionBehavior());
 		}
 
 		protected override void OnApplicationTick(float dt)
