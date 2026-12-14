@@ -5,7 +5,7 @@ using TaleWorlds.Engine;
 using TaleWorlds.Library;
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Batches STATIC Lod2 impostors into ONE merged mesh per texture key: a single entity +

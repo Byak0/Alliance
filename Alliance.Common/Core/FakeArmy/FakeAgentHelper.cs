@@ -4,9 +4,10 @@ using TaleWorlds.Core;
 using TaleWorlds.Engine;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
+using Alliance.Common.Core.Utils;
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Stateless dressing/animation helpers shared by the FakeAgent LOD tiers

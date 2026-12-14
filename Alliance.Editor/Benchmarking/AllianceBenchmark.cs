@@ -19,6 +19,7 @@ using TaleWorlds.MountAndBlade.Source.Missions.Handlers.Logic;
 using TaleWorlds.MountAndBlade.View.Screens;
 using TaleWorlds.ScreenSystem;
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
 

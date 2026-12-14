@@ -10,6 +10,7 @@ using Alliance.Editor.Extensions.Cinematics.ViewModels;
 using Alliance.Editor.GameModes.Story.ViewModels;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using TaleWorlds.Core;
 using Alliance.Editor.GameModes.Story.Views;
 using Alliance.Editor.Patch.HarmonyPatch;

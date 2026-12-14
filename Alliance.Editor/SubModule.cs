@@ -1,5 +1,6 @@
 using Alliance.Common.Core.KeyBinder;
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using Alliance.Common.Extensions.AdvancedCombat.Behaviors;
 using Alliance.Common.GameModes.Story;
 using Alliance.Common.GameModes.Story.Actions;

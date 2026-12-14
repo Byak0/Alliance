@@ -9,7 +9,7 @@ using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
 
 #if !SERVER
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Impostor file layout: per-host PNG folder (Modules/&lt;host&gt;/Impostors), file naming

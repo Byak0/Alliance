@@ -1,6 +1,6 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Tracks fake agents owned by persistent staged-extras groups, keyed by group.

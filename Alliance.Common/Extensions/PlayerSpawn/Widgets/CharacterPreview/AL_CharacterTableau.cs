@@ -1,5 +1,6 @@
 #if !SERVER
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using System;
 using System.Collections.Generic;
 using TaleWorlds.Core;

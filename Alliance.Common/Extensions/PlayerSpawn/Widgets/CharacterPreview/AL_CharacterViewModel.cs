@@ -1,5 +1,6 @@
-﻿#if !SERVER
+#if !SERVER
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using Alliance.Common.Extensions.PlayerSpawn.Models;
 using System;
 using TaleWorlds.Core;

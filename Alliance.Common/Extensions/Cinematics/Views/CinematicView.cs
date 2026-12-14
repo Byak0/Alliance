@@ -1,5 +1,6 @@
 #if !SERVER
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.GameModes.Story;
 using Alliance.Common.GameModes.Story.Actions;

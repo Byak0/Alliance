@@ -7,10 +7,11 @@ using System.Linq;
 using System.Reflection;
 using TaleWorlds.Engine;
 using TaleWorlds.Library;
+using Alliance.Common.Core.Utils;
 using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Generates and caches impostor textures for the FakeAgent Lod2 tier. One request at a

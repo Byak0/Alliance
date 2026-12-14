@@ -1,4 +1,4 @@
-﻿using Alliance.Client.Core.Providers;
+using Alliance.Client.Core.Providers;
 using Alliance.Client.Extensions.NativeIntermissionVote.Handlers;
 using Alliance.Client.GameModes.BattleRoyale;
 using Alliance.Client.GameModes.BattleX;
@@ -14,6 +14,7 @@ using Alliance.Client.Patch;
 using Alliance.Common.Core.ExtendedXML;
 using Alliance.Common.Core.KeyBinder;
 using Alliance.Common.Core.Utils;
+using Alliance.Common.Core.FakeArmy;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Patch;
 using Alliance.Common.Utilities;

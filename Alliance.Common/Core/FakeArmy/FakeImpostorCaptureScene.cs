@@ -1,10 +1,11 @@
+#if !SERVER
 using System;
 using TaleWorlds.Engine;
 using TaleWorlds.Library;
+using Alliance.Common.Core.Utils;
 using static Alliance.Common.Utilities.Logger;
 
-#if !SERVER
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// The capture set-up shared by every impostor generation: the dedicated offscreen

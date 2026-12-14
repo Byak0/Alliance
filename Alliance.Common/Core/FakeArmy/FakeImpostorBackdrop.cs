@@ -1,3 +1,4 @@
+#if !SERVER
 using System;
 using System.IO;
 using TaleWorlds.Engine;
@@ -5,8 +6,7 @@ using TaleWorlds.Library;
 using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
 
-#if !SERVER
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// The unlit magenta/cyan backdrop quads behind the capture model (the two-background

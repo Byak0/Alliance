@@ -4,7 +4,7 @@ using TaleWorlds.Library;
 using static Alliance.Common.Utilities.Logger;
 
 #if !SERVER
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Pure managed pixel processing for the impostor captures: PNG decode/encode with

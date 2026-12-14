@@ -6,13 +6,14 @@ using TaleWorlds.Engine;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.ObjectSystem;
+using Alliance.Common.Core.Utils;
 
 #if !SERVER
 using TaleWorlds.MountAndBlade.View.Tableaus.Thumbnails;
 #endif
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Visual builders for the FakeAgent tiers (Lod0/Lod1/Lod2 orchestration) and all

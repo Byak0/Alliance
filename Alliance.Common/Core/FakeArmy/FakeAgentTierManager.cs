@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using TaleWorlds.Library;
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Automatic distance-based tier selection for fakes that opted in (AutoTier):

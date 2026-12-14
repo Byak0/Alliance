@@ -6,13 +6,14 @@ using TaleWorlds.Engine;
 using TaleWorlds.Library;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.ObjectSystem;
+using Alliance.Common.Core.Utils;
 
 #if !SERVER
 using TaleWorlds.MountAndBlade.View.Tableaus.Thumbnails;
 #endif
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// A "fake" agent is a GameEntity dressed as a character, which can move and play raw animation clips.

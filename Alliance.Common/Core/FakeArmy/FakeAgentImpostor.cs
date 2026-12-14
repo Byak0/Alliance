@@ -2,10 +2,11 @@ using System;
 using TaleWorlds.Core;
 using TaleWorlds.Engine;
 using TaleWorlds.Library;
+using Alliance.Common.Core.Utils;
 
 using static Alliance.Common.Utilities.Logger;
 
-namespace Alliance.Common.Core.Utils
+namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
 	/// Per-fake Lod2 impostor runtime: quad material + geometry, texture application,
