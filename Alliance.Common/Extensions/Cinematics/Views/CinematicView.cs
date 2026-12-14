@@ -165,7 +165,8 @@ namespace Alliance.Common.Extensions.Cinematics
 		{
 			if (Mission?.Scene == null) return;
 			// Rebuild the crafted weapon cache
-			FakeAgent.ClearCraftedWeaponCache();
+			// TODO : temporary workaround, shouldn't stay here
+			FakeAgentVisuals.ClearCraftedWeaponCache();
 
 			for (int i = 0; i < cinematic.Tracks.Count; i++)
 			{

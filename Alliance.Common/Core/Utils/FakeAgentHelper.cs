@@ -274,5 +274,125 @@ namespace Alliance.Common.Core.Utils
 			frame.rotation = frame.rotation * (1f / bodyScale);
 			return frame;
 		}
+
+#if !SERVER
+		/// <summary>Capture support: locks cloth/flag simulation in its current state. The two
+		/// matte passes must render the exact same silhouette; the fake is despawned after
+		/// capture, so the state never needs restoring.</summary>
+		internal static void FreezeClothForCapture(FakeAgent fake)
+		{
+			try
+			{
+				fake._body?.SetClothComponentKeepStateOfAllMeshes(true);
+				fake._mountEntity?.SetClothComponentKeepStateOfAllMeshes(true);
+			}
+			catch (Exception ex)
+			{
+				Log($"{fake}: freezing cloth for capture failed ({ex.Message}).", LogLevel.Debug);
+			}
+		}
+
+		/// <summary>Capture support: poses the model for one impostor atlas row. Row 0 (idle) is
+		/// what every standing/batched quad samples; walk rows are what MOVING individual quads
+		/// cycle through. Samples the body's idle/walk clip (mount gait + rider clip when
+		/// seated) at the normalized animation parameter and force-ticks the skeleton; falls
+		/// back to the idle clip when the action set has no walk clip.</summary>
+		internal static void SetCapturePose(FakeAgent fake, bool idle, float phase)
+		{
+			try
+			{
+				Skeleton body = fake._body?.Skeleton;
+				if (body == null) return;
+				if (fake._seatedOnMount && fake._mountedClips.HasValue)
+				{
+					FakeAgent.DefaultClips mount = fake._mountedClips.Value.Mount;
+					FakeAgent.DefaultClips rider = fake._mountedClips.Value.Rider;
+					ApplyPose(fake.Root, idle ? mount.Idle : (mount.Walk ?? mount.Idle), idle ? 0f : phase);
+					ApplyPose(fake._body, idle ? rider.Idle : (rider.Walk ?? rider.Idle), idle ? 0f : phase);
+				}
+				else
+				{
+					FakeAgent.DefaultClips clips = fake._bodyClips ?? FakeAgentHelper.ResolveBodyClips(FakeAgent.HumanActionSet);
+					ApplyPose(fake.Root, idle ? clips.Idle : (clips.Walk ?? clips.Idle), idle ? 0f : phase);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log($"{fake}: setting the capture pose failed ({ex.Message}).", LogLevel.Debug);
+			}
+		}
+
+		/// <summary>Capture support: true when the body and mount report their meshes/textures
+		/// as loaded, so the capture does not bake headless/gearless first poses. A failed check
+		/// reports ready so a capture can never stall.</summary>
+		internal static bool AreVisualResourcesReady(FakeAgent fake)
+		{
+			try
+			{
+				if (fake._body != null && fake._body.WeakEntity.IsValid && !fake._body.CheckResources(true, true)) return false;
+				if (fake._mountEntity != null && fake._mountEntity.WeakEntity.IsValid && !fake._mountEntity.CheckResources(true, true)) return false;
+				return true;
+			}
+			catch (Exception ex)
+			{
+				Log($"{fake}: resource check failed ({ex.Message}) - treating visuals as ready.", LogLevel.Debug);
+				return true;
+			}
+		}
+
+		/// <summary>Capture support: duration (seconds) of the walk clip the pose row samples
+		/// come from. Moving impostors use it to advance the captured poses at the clip's real
+		/// cadence. Mounted captures report the mount gait duration (the dominant leg motion).</summary>
+		internal static float GetCaptureWalkCycleSeconds(FakeAgent fake)
+		{
+			try
+			{
+				string clip;
+				if (fake._seatedOnMount && fake._mountedClips.HasValue)
+				{
+					FakeAgent.DefaultClips mount = fake._mountedClips.Value.Mount;
+					clip = mount.Walk ?? mount.Idle;
+				}
+				else
+				{
+					FakeAgent.DefaultClips clips = fake._bodyClips ?? FakeAgentHelper.ResolveBodyClips(FakeAgent.HumanActionSet);
+					clip = clips.Walk ?? clips.Idle;
+				}
+				if (string.IsNullOrEmpty(clip)) return 0f;
+				return MBAnimation.GetAnimationDuration(clip);
+			}
+			catch (Exception ex)
+			{
+				Log($"{fake}: reading the capture walk duration failed ({ex.Message}).", LogLevel.Debug);
+				return 0f;
+			}
+		}
+
+		internal static void ApplyPose(GameEntity entity, string clip, float phase)
+		{
+			Skeleton skeleton = entity?.Skeleton;
+			if (skeleton == null || string.IsNullOrEmpty(clip)) return;
+			try
+			{
+				skeleton.Freeze(false);
+				skeleton.SetAnimationAtChannel(clip, 0, 1f, 0f, phase);
+				skeleton.TickAnimationsAndForceUpdate(0.001f, entity.GetGlobalFrame(), false);
+				skeleton.Freeze(true);
+			}
+			catch (Exception ex)
+			{
+				Log($"capture pose '{clip}' at {phase:0.00} failed ({ex.Message}).", LogLevel.Debug);
+			}
+		}
+
+		/// <summary>The movement heading (radians) encoded in a frame: euler z of a +Y-facing
+		/// rotation. Shared heading convention of FakeAgent.Tick's movement branch and of the
+		/// impostor quad/batch/capture paths - extract here so all of them stay in sync.</summary>
+		internal static float ExtractYaw(MatrixFrame frame)
+		{
+			Vec3 forward = frame.rotation.f;
+			return (float)Math.Atan2(-forward.x, forward.y);
+		}
+#endif
 	}
 }

@@ -36,6 +36,8 @@
 		</Reference>
 		<!-- Include DLL required for GUI -->
 		<Reference Include="System.Windows.Forms" />
+		<!-- Impostor PNG processing -->
+		<Reference Include="System.Drawing" />
 		<Reference Include="System.Numerics">
 			<HintPath>$(GameFolder)\bin\Win64_Shipping_Client\Microsoft.NETCore.App\System.Numerics.dll</HintPath>
 		</Reference>

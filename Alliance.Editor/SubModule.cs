@@ -87,6 +87,8 @@ namespace Alliance.Editor
 		{
 			EntityUtils.Tick(dt);
 			EditorToolsManager.EditorTools.Tick(dt);
+			// Impostor texture generation (streamed, one impostor at a time)
+			FakeImpostorCache.Tick();
 			if (Input.IsKeyDown(InputKey.LeftControl) && Input.IsKeyPressed(InputKey.P))
 			{
 				OpenScenarioEditor();

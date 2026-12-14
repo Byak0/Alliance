@@ -13,6 +13,7 @@ using Alliance.Common.GameModes.Story.Actions;
 using Alliance.Client.Patch;
 using Alliance.Common.Core.ExtendedXML;
 using Alliance.Common.Core.KeyBinder;
+using Alliance.Common.Core.Utils;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Patch;
 using Alliance.Common.Utilities;
@@ -91,6 +92,13 @@ namespace Alliance.Client
 			Module.CurrentModule.AddMultiplayerGameMode(new BattleGameMode("BattleX"));
 			Module.CurrentModule.AddMultiplayerGameMode(new SiegeGameMode("SiegeX"));
 			Module.CurrentModule.AddMultiplayerGameMode(new DuelGameMode("DuelX"));
+		}
+
+		protected override void OnApplicationTick(float dt)
+		{
+			base.OnApplicationTick(dt);
+			// Impostor texture generation (streamed, one impostor at a time)
+			FakeImpostorCache.Tick();
 		}
 	}
 }
