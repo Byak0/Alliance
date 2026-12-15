@@ -160,9 +160,11 @@ batches use the same helper, so they cannot diverge.
   produce a texture whose alpha the pbr sampler ignores. The keyed PNG must be loaded with
   `Texture.CreateTextureFromPath`, which takes a path **relative to a `PlatformFileType`
   root** - an absolute directory returns `null`, which silently falls back to
-  `Texture.LoadTextureFromPath` (the no-alpha loader). `FakeImpostorCache` stages the PNG in
-  `Documents\Mount and Blade II Bannerlord\Alliance\Impostors` and loads it through
-  `PlatformFileType.User` + `"Alliance/Impostors"`, mirroring `OnlineImageTextureProvider`.
+  `Texture.LoadTextureFromPath` (the no-alpha loader), and there is no "module" root type
+  (`PlatformFileType` = User / Application / Temporary only). The atlas therefore lives in
+  the module folder (the store) and is copied once per load into the host's
+  **ProgramData** staging folder (`PlatformFileType.Application`, `<ModuleName>/Impostors`)
+  for the engine to load.
   The chosen loader is logged once per session; anything other than `CreateTextureFromPath`
   means the alpha cutout is degraded, and a bounded per-frame retry re-asks the native loader.
 - **Visibility mask**: `VisibilityMaskFlags.Final` is only `0x1`; the shadow passes are

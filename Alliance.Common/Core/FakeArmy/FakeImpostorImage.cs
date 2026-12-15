@@ -346,6 +346,47 @@ namespace Alliance.Common.Core.FakeArmy
 				bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
 			}
 		}
+
+		/// <summary>Composes the view x pose atlas from the per-tile PNGs: tile i of the list
+		/// is pasted at (view = i % viewCount, pose = i / viewCount), columns = views, rows =
+		/// poses - the grid the quad UVs sample. False when a tile is missing or the tiles do
+		/// not share one size.</summary>
+		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int frameCount)
+		{
+			try
+			{
+				byte[][] tiles = new byte[tilePaths.Count][];
+				int tileWidth = 0, tileHeight = 0;
+				for (int i = 0; i < tilePaths.Count; i++)
+				{
+					tiles[i] = LoadPngPixels(tilePaths[i], out int width, out int height);
+					if (i == 0) { tileWidth = width; tileHeight = height; }
+					else if (width != tileWidth || height != tileHeight) return false;
+				}
+				int rowBytes = tileWidth * 4;
+				int atlasWidth = tileWidth * viewCount;
+				int atlasHeight = tileHeight * frameCount;
+				byte[] atlas = new byte[atlasWidth * atlasHeight * 4];
+				for (int i = 0; i < tiles.Length; i++)
+				{
+					int view = i % viewCount;
+					int pose = i / viewCount;
+					for (int y = 0; y < tileHeight; y++)
+					{
+						int source = y * rowBytes;
+						int destination = ((pose * tileHeight + y) * atlasWidth + view * tileWidth) * 4;
+						Array.Copy(tiles[i], source, atlas, destination, rowBytes);
+					}
+				}
+				SavePng(outputPath, atlas, atlasWidth, atlasHeight);
+				return true;
+			}
+			catch (Exception ex)
+			{
+				Log($"[FakeImpostorCache] composing the {viewCount}-view x {frameCount}-pose atlas failed ({ex.Message}).", LogLevel.Debug);
+				return false;
+			}
+		}
 	}
 }
 #endif

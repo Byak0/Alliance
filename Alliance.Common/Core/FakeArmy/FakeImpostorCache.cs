@@ -304,7 +304,7 @@ namespace Alliance.Common.Core.FakeArmy
 						// when needed).
 						if (!_viewDumped)
 						{
-							DumpTexture(FakeImpostorFiles.ViewPngFile(_current.Key, _renderPass, _viewIndex, _captureFrame));
+							DumpTexture(FakeImpostorFiles.ViewDumpPath(_current.Key, _renderPass, _viewIndex, _captureFrame));
 							_viewDumped = true;
 							_graceFrames = 2;
 						}
@@ -350,23 +350,19 @@ namespace Alliance.Common.Core.FakeArmy
 		private static bool TryServeFromPersistedAlpha(string key)
 		{
 			if (_textures.ContainsKey(key)) return false;
-			string alphaPath = Path.Combine(FakeImpostorFiles.GetImpostorDirectory(), FakeImpostorFiles.AlphaPngFile(key));
+			string alphaPath = FakeImpostorFiles.AlphaPath(key);
 			if (!File.Exists(alphaPath))
 			{
-				// No keyed PNG yet, but both raw captures may already be on disk from an earlier
-				// matting version: re-matte from them (fast) instead of recapturing.
-				float reMatteTod = _pending.Count > 0 ? _pending.Peek().SourceScene?.TimeOfDay ?? -1f : -1f;
-				// A rejected pair is left for the normal capture path: the pending request is
-				// still queued, so it will be regenerated instead of served from stale dumps.
-				if (TryMatteFromDumps(key, allowChromaFallback: false, out _) && FakeImpostorFiles.LoadFrameHeight(key, reMatteTod)) return true;
+				// No keyed PNG yet, but both raw captures may already be on disk: re-matte from
+				// them (fast) instead of recapturing. A rejected pair is left for the normal
+				// capture path: the pending request is still queued, so it will be regenerated
+				// instead of served from stale dumps.
+				if (TryMatteFromDumps(key, allowChromaFallback: false, out _) && FakeImpostorFiles.TryLoadFrameHeight(key, out _)) return true;
 				return false;
 			}
 			try
 			{
-				// Persisted textures bake their capture lighting: reuse them only under the same
-				// time of day, otherwise recapture for the current mission's lighting.
-				float expectedTod = _pending.Count > 0 ? _pending.Peek().SourceScene?.TimeOfDay ?? -1f : -1f;
-				if (!FakeImpostorFiles.LoadFrameHeight(key, expectedTod)) return false;
+				if (!FakeImpostorFiles.TryLoadFrameHeight(key, out _)) return false;
 				byte[] pixels = FakeImpostorImage.LoadPngPixels(alphaPath, out int width, out int height);
 				// Upgrade a PNG baked before the bleed pass existed: rewrite it once so the
 				// engine's mip generation and bilinear filtering see model colors, not the
@@ -456,12 +452,12 @@ namespace Alliance.Common.Core.FakeArmy
 		private static bool TryMatteFromDumps(string key, bool allowChromaFallback, out bool rejected)
 		{
 			rejected = false;
-			// v15 captures dump one PNG per view/pass; compose the atlas first. This is also the
-			// retry point for async dumps, so a view file that appears one frame late is picked
-			// up instead of forcing a recapture.
-			FakeImpostorFiles.EnsureComposedAtlas(key);
-			string rawPath = Path.Combine(FakeImpostorFiles.GetImpostorDirectory(), FakeImpostorFiles.RawPngFile(key));
-			string cyanPath = Path.Combine(FakeImpostorFiles.GetImpostorDirectory(), FakeImpostorFiles.RawCyanPngFile(key));
+			// Dumps are composed into the atlas first; this is also the retry point for async
+			// dumps, so a tile file that appears one frame late is picked up instead of
+			// forcing a recapture.
+			FakeImpostorFiles.ComposeAtlases(key);
+			string rawPath = FakeImpostorFiles.RawPath(key);
+			string cyanPath = FakeImpostorFiles.RawCyanPath(key);
 			bool magentaReady = FakeImpostorFiles.IsCompletePng(rawPath);
 			bool cyanReady = FakeImpostorFiles.IsCompletePng(cyanPath);
 			if (!magentaReady || (!cyanReady && !allowChromaFallback)) return false;
@@ -495,7 +491,7 @@ namespace Alliance.Common.Core.FakeArmy
 				return false;
 			}
 			else FakeImpostorImage.ChromaKeyWithDespill(pixels, width, height);
-			string alphaPath = Path.Combine(FakeImpostorFiles.GetImpostorDirectory(), FakeImpostorFiles.AlphaPngFile(key));
+			string alphaPath = FakeImpostorFiles.AlphaPath(key);
 			// Transparent texels still hold the matte background RGB; bleed the silhouette color
 			// into them before the engine builds mipmaps (the purple fringe on distant quads).
 			FakeImpostorImage.BleedBackgroundColor(pixels, width, height);
@@ -595,23 +591,20 @@ namespace Alliance.Common.Core.FakeArmy
 			return Texture.CreateFromByteArray(keyedPixels, width, height);
 		}
 
-		/// <summary>Impostor staging folder handed to the engine as a RELATIVE platform path:
-		/// <c>CreateTextureFromPath</c> returns null for absolute directories (which silently
-		/// fell back to the no-alpha loader). The atlas is copied into the user-documents
-		/// staging folder first.</summary>
-		private static readonly PlatformDirectoryPath EngineImpostorFolder =
-			new PlatformDirectoryPath(PlatformFileType.User, "Alliance/Impostors");
-
-		/// <summary>Loads the keyed file through <see cref="Texture.CreateTextureFromPath"/> after
-		/// staging it where the relative platform path resolves. Returns null when the native
-		/// loader has nothing yet (retried on later ticks).</summary>
+		/// <summary>Loads the keyed file through <see cref="Texture.CreateTextureFromPath"/>,
+		/// which only accepts User/Application-rooted platform paths. The atlas lives in the
+		/// module folder (the store) and is copied once into this host's ProgramData staging
+		/// folder (FakeImpostorFiles.TryGetStagingFolder) for the engine to load. Returns null
+		/// when the native loader has nothing yet (retried on later ticks).</summary>
 		private static Texture TryCreateEngineTextureFromPath(string texturePath, int width, int height)
 		{
+			string fileName = Path.GetFileName(texturePath);
+			if (string.IsNullOrEmpty(fileName)) return null;
 			try
 			{
-				string fileName = Path.GetFileName(texturePath);
-				if (string.IsNullOrEmpty(fileName)) return null;
-				PlatformFilePath relativePath = new PlatformFilePath(EngineImpostorFolder, fileName);
+				if (!FakeImpostorFiles.TryGetStagingFolder(out PlatformDirectoryPath stagingFolder))
+					stagingFolder = new PlatformDirectoryPath(PlatformFileType.Application, "Alliance/Impostors");
+				PlatformFilePath relativePath = new PlatformFilePath(stagingFolder, fileName);
 				try
 				{
 					string stagedPath = relativePath.FileFullPath;
@@ -627,21 +620,26 @@ namespace Alliance.Common.Core.FakeArmy
 				{
 					Log($"[FakeImpostorCache] staging '{fileName}' for the engine loader failed ({ex.Message}).", LogLevel.Debug);
 				}
-				Texture texture = Texture.CreateTextureFromPath(relativePath);
-				if (texture == null) return null;
-				// A streamed texture can report 0 until loaded; only reject a WRONG size.
-				if (texture.Width > 0 && texture.Height > 0 && (texture.Width != width || texture.Height != height))
-				{
-					Log($"[FakeImpostorCache] texture loader returned {texture.Width}x{texture.Height} for '{fileName}' (expected {width}x{height}) - falling back.", LogLevel.Warning);
-					return null;
-				}
-				return texture;
+				return TryLoadPlatformPath(relativePath, fileName, width, height);
 			}
 			catch (Exception ex)
 			{
 				Log($"[FakeImpostorCache] CreateTextureFromPath of '{Path.GetFileName(texturePath)}' failed ({ex.Message}) - trying in-memory decoders.", LogLevel.Warning);
 				return null;
 			}
+		}
+
+		private static Texture TryLoadPlatformPath(PlatformFilePath path, string fileName, int width, int height)
+		{
+			Texture texture = Texture.CreateTextureFromPath(path);
+			if (texture == null) return null;
+			// A streamed texture can report 0 until loaded; only reject a WRONG size.
+			if (texture.Width > 0 && texture.Height > 0 && (texture.Width != width || texture.Height != height))
+			{
+				Log($"[FakeImpostorCache] texture loader returned {texture.Width}x{texture.Height} for '{fileName}' (expected {width}x{height}) - falling back.", LogLevel.Warning);
+				return null;
+			}
+			return texture;
 		}
 
 		/// <summary>Engine-loader retries for keys that were served by a fallback decoder
@@ -727,13 +725,12 @@ namespace Alliance.Common.Core.FakeArmy
 				// asynchronous and every attempt reuses the same per-key raw file names.
 				try
 				{
-					string directory = FakeImpostorFiles.GetImpostorDirectory();
-					File.Delete(Path.Combine(directory, FakeImpostorFiles.RawPngFile(request.Key)));
-					File.Delete(Path.Combine(directory, FakeImpostorFiles.RawCyanPngFile(request.Key)));
+					File.Delete(FakeImpostorFiles.RawPath(request.Key));
+					File.Delete(FakeImpostorFiles.RawCyanPath(request.Key));
 					for (int pass = 0; pass < 2; pass++)
 						for (int view = 0; view < ViewCount; view++)
 							for (int pose = 0; pose < FrameCount; pose++)
-								File.Delete(Path.Combine(directory, FakeImpostorFiles.ViewPngFile(request.Key, pass, view, pose)));
+								File.Delete(FakeImpostorFiles.ViewDumpPath(request.Key, pass, view, pose));
 				}
 				catch { }
 				// Capture INSIDE the mission scene: its atmosphere (sun, ambient, fog, weather)
@@ -750,8 +747,7 @@ namespace Alliance.Common.Core.FakeArmy
 				// session at the offscreen scene (offscreen lighting is sky-ambient only).
 				bool useMissionScene = request.SourceScene != null && !request.UseOffscreen;
 				Scene captureScene = useMissionScene ? request.SourceScene : FakeImpostorCaptureScene._scene;
-				if (useMissionScene) FakeImpostorCaptureScene.PendingTod = request.SourceScene.TimeOfDay;
-				else FakeImpostorCaptureScene.ApplyCaptureAtmosphere(request);
+				if (!useMissionScene) FakeImpostorCaptureScene.ApplyCaptureAtmosphere(request);
 				// High above gameplay: nothing occludes, the lighting is the scene's own. The
 				// camera framing is ANCHOR-RELATIVE (a 1000 m anchor with absolute bounds broke
 				// the auto-frame: big units no longer fit).
@@ -900,7 +896,7 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				if (_activeTexture != null)
 				{
-					FakeImpostorFiles.SaveFrameHeight(_current.Key, _pendingFrameHeight, FakeImpostorCaptureScene.PendingTod);
+					FakeImpostorFiles.SaveFrameHeight(_current.Key, _pendingFrameHeight);
 					// Park THIS tableau with the recipe proven VISIBLE in-game (SetRenderOnDemand
 					// variants made the impostors vanish).
 					_activeView.SetContinuousRendering(false);
@@ -997,7 +993,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			try
 			{
-				string path = Path.Combine(FakeImpostorFiles.GetImpostorDirectory(), fileName);
+				string path = FakeImpostorFiles.StorePath(fileName);
 				_activeTexture.SaveToFile(path, false);
 			}
 			catch (Exception dumpEx)

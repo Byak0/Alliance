@@ -25,8 +25,6 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Entity yaw of the front view after pose calibration; the other views are
 		/// captured by rotating the model around this yaw in 90° steps.</summary>
 		internal static float _captureFrontYaw;
-		/// <summary>Time of day the current capture bakes (persisted with the frame height).</summary>
-		internal static float PendingTod;
 
 		internal static void EnsureOffscreenScene()
 		{
@@ -38,13 +36,11 @@ namespace Alliance.Common.Core.FakeArmy
 		/// (its time of day - the only lighting input the engine exposes).</summary>
 		internal static void ApplyCaptureAtmosphere(FakeImpostorCache.Request request)
 		{
-			PendingTod = -1f;
 			try
 			{
 				Scene source = request.SourceScene;
 				if (source == null) return;
 				float tod = source.TimeOfDay;
-				PendingTod = tod;
 				_scene.SetPhotoAtmosphereViaTod(tod, false);
 				_scene.TimeOfDay = tod;
 				_scene.EnsurePostfxSystem();
