@@ -440,8 +440,8 @@ namespace Alliance.Editor.Benchmarking
 		/// 2000) to walk ~20 m sideways. Moving impostors leave their batch, billboard
 		/// individually and rejoin on arrival - watch for orientation pops, texture size changes,
 		/// lost quads, and ground following (trolls must not end up floating).</summary>
-		private const int MoveTestMaxFakes = 2000;
-		private const int MoveTestStride = 5;
+		private const int MoveTestMaxFakes = 5000;
+		private const int MoveTestStride = 1;
 
 		private void MoveSomeFakes()
 		{

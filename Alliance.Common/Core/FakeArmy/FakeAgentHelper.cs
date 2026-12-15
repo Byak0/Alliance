@@ -9,18 +9,12 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Stateless dressing/animation helpers shared by the FakeAgent LOD tiers
-	/// (clip resolution per action set, holster rig correction, weapon/holster frames,
-	/// mesh team-coloring, bone resolution). Pure functions over AllianceData definitions;
-	/// anything holding FakeAgent instance state stays in FakeAgent.
-	/// </summary>
-	internal static class FakeAgentHelper
+	public static class FakeAgentHelper
 	{
 		internal static readonly Dictionary<string, FakeAgent.DefaultClips> _bodyClipsByActionSet = new Dictionary<string, FakeAgent.DefaultClips>(StringComparer.OrdinalIgnoreCase);
 		internal static readonly Dictionary<string, (FakeAgent.DefaultClips Mount, FakeAgent.DefaultClips Rider)> _mountedClipsByActionSet = new Dictionary<string, (FakeAgent.DefaultClips, FakeAgent.DefaultClips)>(StringComparer.OrdinalIgnoreCase);
 
-		internal static FakeAgent.DefaultClips ResolveBodyClips(string actionSetId)
+		public static FakeAgent.DefaultClips ResolveBodyClips(string actionSetId)
 		{
 			if (string.IsNullOrEmpty(actionSetId)) actionSetId = FakeAgent.HumanActionSet;
 			if (!_bodyClipsByActionSet.TryGetValue(actionSetId, out FakeAgent.DefaultClips clips))
@@ -41,7 +35,7 @@ namespace Alliance.Common.Core.FakeArmy
 		private const int UsagePaceWalk = 2;
 		private const int UsagePaceTrot = 3;
 
-		internal static (FakeAgent.DefaultClips Mount, FakeAgent.DefaultClips Rider) ResolveMountedClips(string mountActionSetId, string riderActionSetId, string usageId)
+		public static (FakeAgent.DefaultClips Mount, FakeAgent.DefaultClips Rider) ResolveMountedClips(string mountActionSetId, string riderActionSetId, string usageId)
 		{
 			string cacheKey = $"{mountActionSetId}|{riderActionSetId}|{usageId}";
 			if (!_mountedClipsByActionSet.TryGetValue(cacheKey, out (FakeAgent.DefaultClips Mount, FakeAgent.DefaultClips Rider) resolved))
@@ -65,9 +59,9 @@ namespace Alliance.Common.Core.FakeArmy
 			return resolved;
 		}
 
-		/// <summary>Legacy native default clip, accepted only when it actually exists.</summary>
-		internal static string OptionalClip(string clipName) => AllianceData.Instance.ClipExists(clipName) ? clipName : null;
-		internal static SkinMask VisibleSkinMask(Dictionary<int, AllianceData.ItemDefinition> roster)
+		public static string OptionalClip(string clipName) => AllianceData.Instance.ClipExists(clipName) ? clipName : null;
+		
+		public static SkinMask VisibleSkinMask(Dictionary<int, AllianceData.ItemDefinition> roster)
 		{
 			SkinMask mask = SkinMask.AllVisible;
 			foreach (AllianceData.ItemDefinition item in roster.Values)
@@ -78,9 +72,7 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 
-		// One weapon per hand when drawn: first weapon to the main hand, shield to the off-hand.
-		// MP rosters never pair shields with two-handed setups, so a present shield is always wielded.
-		internal static (AllianceData.ItemDefinition MainHand, AllianceData.ItemDefinition OffHand) ElectDrawnWeapons(Dictionary<int, AllianceData.ItemDefinition> roster)
+		public static (AllianceData.ItemDefinition MainHand, AllianceData.ItemDefinition OffHand) ElectDrawnWeapons(Dictionary<int, AllianceData.ItemDefinition> roster)
 		{
 			AllianceData.ItemDefinition mainHand = null;
 			AllianceData.ItemDefinition offHand = null;
@@ -99,7 +91,7 @@ namespace Alliance.Common.Core.FakeArmy
 
 
 		// Get the first free compatible holster from the list
-		internal static AllianceData.HolsterDefinition ResolveHolster(AllianceData.ItemDefinition item, HashSet<string> usedHolsters)
+		public static AllianceData.HolsterDefinition ResolveHolster(AllianceData.ItemDefinition item, HashSet<string> usedHolsters)
 		{
 			foreach (string holsterId in item.Holsters)
 			{
@@ -109,19 +101,20 @@ namespace Alliance.Common.Core.FakeArmy
 			return null;
 		}
 
-		internal static string SheathedMeshOf(AllianceData.ItemDefinition item)
+		public static string SheathedMeshOf(AllianceData.ItemDefinition item)
 		{
 			return FirstNonEmpty(item.HolsterWithWeaponMesh, item.HolsterMesh);
 		}
 
-		internal static string FirstNonEmpty(string a, string b)
+		public static string FirstNonEmpty(string a, string b)
 		{
 			return !string.IsNullOrEmpty(a) ? a : b;
 		}
 
 		private static readonly Dictionary<string, MatrixFrame> _holsterRigCorrectionCache = new Dictionary<string, MatrixFrame>(StringComparer.OrdinalIgnoreCase);
+		
 		/// <summary>Returns the matrix frame for the given holster.</summary>
-		internal static MatrixFrame HolsterRigCorrection(AllianceData.HolsterDefinition holster)
+		public static MatrixFrame HolsterRigCorrection(AllianceData.HolsterDefinition holster)
 		{
 			if (holster == null || string.IsNullOrEmpty(holster.Group) || string.IsNullOrEmpty(holster.Skeleton)) return MatrixFrame.Identity;
 			if (_holsterRigCorrectionCache.TryGetValue(holster.Id, out MatrixFrame cached)) return cached;
@@ -173,15 +166,16 @@ namespace Alliance.Common.Core.FakeArmy
 			return correction;
 		}
 
-		internal static int CommonPrefixLength(string a, string b)
+		public static int CommonPrefixLength(string a, string b)
 		{
 			int length = Math.Min(a?.Length ?? 0, b?.Length ?? 0);
 			int i = 0;
 			while (i < length && a[i] == b[i]) i++;
 			return i;
 		}
+
 		/// <summary> Get the skeleton bone corresponding to the item_holsters's bone.</summary>
-		internal static string HolsterBoneOnMonster(AllianceData.MonsterDefinition monster, string holsterBone)
+		public static string HolsterBoneOnMonster(AllianceData.MonsterDefinition monster, string holsterBone)
 		{
 			switch (holsterBone)
 			{
@@ -198,7 +192,7 @@ namespace Alliance.Common.Core.FakeArmy
 		private const float DegToRad = 0.017453292f;
 
 		// The local frame of an item, based on its defined position/rotation in the XML.
-		internal static MatrixFrame WeaponFrameOf(AllianceData.ItemDefinition item)
+		public static MatrixFrame WeaponFrameOf(AllianceData.ItemDefinition item)
 		{
 			Vec3 position = item.WeaponPosition;
 			Vec3 rotation = item.WeaponRotation;
@@ -210,7 +204,7 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 		/// <summary>Applies the double-colormap shader flag on a material copy, skipping meshes tagged no_team_color.</summary>
-		internal static void ApplyTeamColor(MetaMesh mesh, uint color1, uint color2)
+		public static void ApplyTeamColor(MetaMesh mesh, uint color1, uint color2)
 		{
 			if (mesh == null) return;
 			for (int i = 0; i < mesh.MeshCount; i++)
@@ -225,7 +219,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 		/// <summary>First bone index resolved from the candidate names (-1 when none).</summary>
-		internal static sbyte ResolveBone(string skeletonName, string boneName1, string boneName2 = null)
+		public static sbyte ResolveBone(string skeletonName, string boneName1, string boneName2 = null)
 		{
 			foreach (string name in new[] { boneName1, boneName2 })
 			{
@@ -241,7 +235,7 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 		/// <summary>Plays a clip on a skeleton at channel 0, tracking it in the looper for
 		/// Tick-driven looping.</summary>
-		internal static void PlayClipOn(Skeleton skeleton, ref FakeAgent.ClipLooper looper, string clipName, float speed, bool loop, string logPrefix, float maxStartOffset)
+		public static void PlayClipOn(Skeleton skeleton, ref FakeAgent.ClipLooper looper, string clipName, float speed, bool loop, string logPrefix, float maxStartOffset)
 		{
 			if (skeleton == null || string.IsNullOrEmpty(clipName)) return;
 			float randomizedStart = MBRandom.RandomFloat * (speed != 1f ? FakeAgent.MaxFastClipOffset : maxStartOffset);
@@ -259,7 +253,7 @@ namespace Alliance.Common.Core.FakeArmy
 
 		/// <summary>Bakes the race scale into a frame (unmounted bodies only - mounted riders are
 		/// scaled through their local frame under the mount).</summary>
-		internal static MatrixFrame ScaleFrame(MatrixFrame frame, float bodyScale)
+		public static MatrixFrame ScaleFrame(MatrixFrame frame, float bodyScale)
 		{
 			if (bodyScale == 1f) return frame;
 			frame.rotation = frame.rotation * bodyScale;
@@ -269,7 +263,7 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Weapon meshes must not scale with the race's scale (e.g. the troll hammer):
 		/// since we inevitably apply the race's scale to the weapon when attaching it to the skeleton,
 		/// we must counter-scale it to get the correct size.</summary>
-		internal static MatrixFrame UnscaleFrame(MatrixFrame frame, float bodyScale)
+		public static MatrixFrame UnscaleFrame(MatrixFrame frame, float bodyScale)
 		{
 			if (bodyScale == 1f) return frame;
 			frame.rotation = frame.rotation * (1f / bodyScale);
@@ -277,9 +271,6 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 #if !SERVER
-		/// <summary>Capture support: locks cloth/flag simulation in its current state. The two
-		/// matte passes must render the exact same silhouette; the fake is despawned after
-		/// capture, so the state never needs restoring.</summary>
 		internal static void FreezeClothForCapture(FakeAgent fake)
 		{
 			try

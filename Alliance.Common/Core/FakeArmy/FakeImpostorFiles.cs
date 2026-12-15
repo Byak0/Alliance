@@ -35,13 +35,9 @@ namespace Alliance.Common.Core.FakeArmy
 
 		internal static string StorePath(string fileName) => Path.Combine(GetImpostorDirectory(), fileName);
 
-		internal static string RawPath(string key) => StorePath(SafeFileName(key) + "_" + Version + ".png");
+		internal static string AlphaPath(string key) => StorePath(SafeFileName(key) + "_" + Version + ".png");
 
-		internal static string RawCyanPath(string key) => StorePath(SafeFileName(key) + "_" + Version + "_cyan.png");
-
-		internal static string AlphaPath(string key) => StorePath(SafeFileName(key) + "_alpha_" + Version + ".png");
-
-		internal static string ViewDumpPath(string key, int pass, int view, int pose) => StorePath(SafeFileName(key) + "_" + Version + "_v" + view + "_f" + pose + "_p" + pass + ".png");
+		internal static string ViewDumpPath(string key, int view, int pose) => StorePath(SafeFileName(key) + "_" + Version + "_v" + view + "_f" + pose + ".png");
 
 		/// <summary>True when the file exists and is not a partial async dump (checks the PNG signature).</summary>
 		internal static bool IsCompletePng(string path)
@@ -64,31 +60,24 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			try
 			{
-				for (int pass = 0; pass < 2; pass++)
-					for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
-						for (int pose = 0; pose < FakeImpostorCache.FrameCount; pose++)
-							File.Delete(ViewDumpPath(key, pass, view, pose));
+				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
+					for (int pose = 0; pose < FakeImpostorCache.FrameCount; pose++)
+						File.Delete(ViewDumpPath(key, view, pose));
 			}
 			catch { }
 		}
 
-		/// <summary>Composes the magenta and cyan atlases from the per-view, per-pose dumps
-		/// when every tile file is complete. Tile layout: views as columns, poses as rows -
-		/// the grid the quad UVs expect. Incomplete dumps are left for the normal retry path.</summary>
+		/// <summary>Composes the transparent atlas from the per-view, per-pose dumps when every
+		/// tile file is complete. Tile layout: views as columns, poses as rows - the grid the
+		/// quad UVs expect. Incomplete dumps are left for the normal retry path.</summary>
 		internal static void ComposeAtlases(string key)
-		{
-			ComposeAtlasIfTilesReady(key, 0, RawPath(key));
-			ComposeAtlasIfTilesReady(key, 1, RawCyanPath(key));
-		}
-
-		private static void ComposeAtlasIfTilesReady(string key, int pass, string outputPath)
 		{
 			List<string> tilePaths = new List<string>(FakeImpostorCache.ViewCount * FakeImpostorCache.FrameCount);
 			for (int pose = 0; pose < FakeImpostorCache.FrameCount; pose++)
 				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
-					tilePaths.Add(ViewDumpPath(key, pass, view, pose));
+					tilePaths.Add(ViewDumpPath(key, view, pose));
 			if (tilePaths.TrueForAll(IsCompletePng))
-				FakeImpostorImage.ComposeAtlas(outputPath, tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.FrameCount);
+				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.FrameCount);
 		}
 
 		internal static void SaveFrameHeight(string key, float height)

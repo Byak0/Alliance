@@ -44,6 +44,7 @@
 		<!-- Copy Common module folders -->
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Animations&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Animations\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\AssetPackages&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\AssetPackages\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
+		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Atmospheres&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Atmospheres\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\GUI&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\GUI\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\ModuleData&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\ModuleData\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\ModuleSounds&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\ModuleSounds\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />

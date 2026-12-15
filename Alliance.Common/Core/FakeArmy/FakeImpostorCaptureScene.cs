@@ -8,64 +8,36 @@ using static Alliance.Common.Utilities.Logger;
 namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>
-	/// The capture set-up shared by every impostor generation: the dedicated offscreen
-	/// fallback scene (created once, never destroyed - tableau-scene-lifetime), the capture
-	/// camera, model framing/calibration and view rotation. One capture at a time, driven by
-	/// FakeImpostorCache.
+	/// The capture set-up shared by every impostor generation: a dedicated EMPTY scene with
+	/// our own atmosphere, the capture camera, model framing/calibration and view rotation. 
+	/// One capture at a time, driven by FakeImpostorCache.
 	/// </summary>
 	internal static class FakeImpostorCaptureScene
 	{
-		// Dedicated offscreen fallback scene for requests without a usable mission scene.
 		internal static Scene _scene;
 		internal static Camera _camera;
-		// High above gameplay (z = 1000 in-mission): nothing occludes and the lighting is the
-		// scene's own. The camera framing is ANCHOR-RELATIVE (a 1000 m anchor with absolute
-		// bounds broke the auto-frame: big units no longer fit).
+		/// <summary>Origin of the capture: the model rotates around it for the view captures
+		/// and the camera frames on it.</summary>
 		internal static Vec3 _captureAnchor;
 		/// <summary>Entity yaw of the front view after pose calibration; the other views are
 		/// captured by rotating the model around this yaw in 90° steps.</summary>
 		internal static float _captureFrontYaw;
 
-		internal static void EnsureOffscreenScene()
+		internal static void EnsureCaptureScene()
 		{
 			if (_scene != null) return;
 			_scene = Scene.CreateNewScene(initialize_physics: false, enable_decals: false, DecalAtlasGroup.Battle);
-		}
-
-		/// <summary>Lights the offscreen capture scene like the mission the impostors appear in
-		/// (its time of day - the only lighting input the engine exposes).</summary>
-		internal static void ApplyCaptureAtmosphere(FakeImpostorCache.Request request)
-		{
-			try
-			{
-				Scene source = request.SourceScene;
-				if (source == null) return;
-				float tod = source.TimeOfDay;
-				_scene.SetPhotoAtmosphereViaTod(tod, false);
-				_scene.TimeOfDay = tod;
-				_scene.EnsurePostfxSystem();
-				_scene.SetShadow(true);
-				// SetPhotoAtmosphereViaTod configures the sky/ambient, but the dedicated scene
-				// has no directional sun of its own (the model was lit by blue sky ambient only,
-				// which made the offscreen fallback impostors blue). Copy the mission's sun
-				// direction and install a warm daylight sun.
-				Vec3 sunDirection = source.GetSunDirection();
-				if (sunDirection.LengthSquared > 0.0001f)
-				{
-					Vec3 sunColor = new Vec3(4.2f, 4.0f, 3.7f);
-					_scene.SetSunLight(ref sunColor, ref sunDirection);
-				}
-			}
-			catch (Exception ex)
-			{
-				Log($"[FakeImpostorCache] applying the mission atmosphere failed ({ex.Message}) - default capture lighting.", LogLevel.Debug);
-			}
+			_scene.SetName("FakeImpostorCaptureScene");
+			_scene.EnsurePostfxSystem();
+			_scene.SetAtmosphereWithName("al_fake_capture");
+			_scene.SetShadow(true);
+			_captureAnchor = Vec3.Zero;
 		}
 
 		/// <summary>Rotates the capture model to the given view (0 front, 1 right, 2 back,
-		/// 3 left); the camera and sun stay fixed so each view is lit as that side would be in
-		/// the mission. The race scale lives in the entity frame's rotation basis: a fresh yaw
-		/// matrix MUST re-apply it, otherwise giant races render at skeleton-native size.</summary>
+		/// 3 left); the camera stay fixed. The race scale lives in the entity
+		/// frame's rotation basis: a fresh yaw matrix MUST re-apply it, otherwise giant races
+		/// render at skeleton-native size.</summary>
 		internal static void ApplyCaptureView(FakeAgent model, int view)
 		{
 			try
@@ -107,9 +79,8 @@ namespace Alliance.Common.Core.FakeArmy
 		/// wide-angle distortion a close camera produces on tall frames.</summary>
 		private const float MaxVerticalFovRad = 35f * 0.017453292f;
 
-		/// <summary>Frames the camera on the model's bounds and places the matte backdrop.
-		/// Returns the framed world height.</summary>
-		internal static float FrameCamera(FakeAgent model, FakeImpostorCache.Request request, Scene captureScene)
+		/// <summary>Frames the camera on the model's bounds. Returns the framed world height.</summary>
+		internal static float FrameCamera(FakeAgent model, FakeImpostorCache.Request request)
 		{
 			float frameHeight = request.Mounted ? 3.1f : 2.1f;
 			float cameraDistance = request.Mounted ? 4.2f : 3.2f;
@@ -153,17 +124,6 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			_camera.SetFovVertical(2f * (float)Math.Atan(frameHeight / 2f / cameraDistance), 0.5f, 0.1f, 50f);
 			_camera.LookAt(_captureAnchor + new Vec3(cameraDistance, 0f, EyeHeight), _captureAnchor + new Vec3(0f, 0f, lookHeight), new Vec3(0f, 0f, 1f));
-			// Matte backdrop: comfortably behind the model's back and sized to the frustum at that
-			// plane (2x margin) - close enough that fog cannot vary across it, far enough that
-			// flowing capes/back banners never poke through. The side/back views rotate the model,
-			// so the backdrop must clear the widest horizontal span around the origin.
-			float backdropX = Math.Min(modelBackX, -horizontal * 0.5f) - 1.2f;
-			float planeDistance = cameraDistance - backdropX;
-			float planeScale = planeDistance / cameraDistance;
-			float planeX = _captureAnchor.x + backdropX;
-			float backdropHeight = frameHeight * planeScale * 2f;
-			float centerZ = _captureAnchor.z + EyeHeight + (lookHeight - EyeHeight) * planeScale;
-			FakeImpostorBackdrop.Create(captureScene, model?.Root?.Parent, planeX, centerZ, backdropHeight);
 			return frameHeight;
 		}
 

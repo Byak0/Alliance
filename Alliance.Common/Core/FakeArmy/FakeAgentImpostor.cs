@@ -122,17 +122,19 @@ namespace Alliance.Common.Core.FakeArmy
 		internal const float ImpostorMountedWidth = 1.4f;
 		internal const float ImpostorMountedHeight = 2.8f;
 
-		// Impostor material recipe (locked 2026-12-09): a per-quad copy of the working
-		// transparent gold-pile pbr resource with the keyed atlas in DiffuseMap. The material
-		// already configures the alpha test, GbufferAlphaBlend and TwoSided, and the atlas is
-		// loaded through Texture.CreateTextureFromPath so the alpha channel survives (see
-		// FakeImpostorCache). The earlier tableau blends, manual pbr flag surgery and billboard
-		// variants were removed - see docs/native_limitations.md#impostor-material.
-
-		/// <summary>Builds the impostor quad material: a copy of the reference transparent
-		/// material (so the shared resource is never mutated).</summary>
-		internal static Material CreateImpostorMaterial() =>
-			Material.GetFromResource("ze_gold_pile_tileable_transparent_noborder").CreateCopy();
+		/// <summary>Builds the impostor quad material: a copy of the default material with a transparency setup.</summary>
+		internal static Material CreateImpostorMaterial()
+		{
+			Material material = Material.GetDefaultMaterial().CreateCopy();
+			material.SetShader(Shader.GetFromResource("pbr_metallic"));
+			material.SetShaderFlags(4718736);
+			material.SetTexture(Material.MBTextureType.BumpMap, Texture.GetFromResource("default_normal"));
+			material.SetTexture(Material.MBTextureType.SpecularMap, Texture.GetFromResource("default_specular"));
+			material.SetAlphaTestValue(.1960784f);
+			material.IsDynamicShadowReceiver = true;
+			material.Flags &= ~MaterialFlags.TwoSided;
+			return material;
+		}
 
 		/// <summary>Visibility mask for a rendered impostor slot: <c>Final</c> alone (0x1)
 		/// excludes the shadow-pass bits, so the shadow map would never receive the quads.
@@ -142,7 +144,7 @@ namespace Alliance.Common.Core.FakeArmy
 		// Lod2: a heading-locked textured quad standing in for the whole agent (rider + mount) -
 		// one entity + one textured mesh vs ~6 skinned meshes, the tier for distant agents and
 		// very large crowds. The texture is generated once per character by FakeImpostorCache
-		// (a one-off model fake rendered inside the mission scene); until it arrives the quad
+		// (a one-off model fake rendered in the capture scene); until it arrives the quad
 		// stays invisible, and past the cache cap a cached texture is reused rather than
 		// showing nothing.
 		internal static void GenerateVisualsForLod2(FakeAgent fake, AllianceData.CharacterDefinition character, int equipmentSeed, bool swapColors)
@@ -230,6 +232,18 @@ namespace Alliance.Common.Core.FakeArmy
 			return false;
 		}
 
+		/// <summary>Vertex normal for an impostor quad of the given yaw: a 50/50 blend of the
+		/// quad's face direction and world-up (unit length, tilted 60° above the horizon).
+		/// The face half gives the quad a sun response agreeing with the tile's baked shading
+		/// (bright on the side facing the in-game sun); the world-up half halves the brightness
+		/// swing across crowd headings and keeps the sky contribution in the hemisphere ambient.</summary>
+		internal static Vec3 GetQuadNormal(float yaw)
+		{
+			float horizontal = .5f;
+			float vertical = (float)Math.Sqrt(1f - horizontal * horizontal);
+			return new Vec3(-(float)Math.Sin(yaw) * horizontal, (float)Math.Cos(yaw) * horizontal, vertical);
+		}
+
 		/// <summary>Heading-locked standing quad: corners span X and Z (y = 0) so the plane faces
 		/// +Y at yaw 0, matching the fake's heading. Mounted characters need a wider/taller quad
 		/// (horse + rider). The UVs come from the impostor atlas view (front/right/back/left), so
@@ -247,13 +261,8 @@ namespace Alliance.Common.Core.FakeArmy
 			// there (else the texture reads mirrored).
 			float cos = (float)Math.Cos(viewYaw);
 			float sin = (float)Math.Sin(viewYaw);
-			// Lighting: the atlas already carries the captured mission lighting, so the quad only
-			// needs to receive the sun SHADOW, not a second directional shading pass. A face
-			// normal makes brightness swing with the quad heading (harsh lit/dark bands on a
-			// crowd); a world-up normal keeps N.L constant for every quad orientation while the
-			// pbr shadow map still darkens quads standing in shadow. Entity yaw is a Z rotation,
-			// so local Up stays world Up.
-			Vec3 normal = Vec3.Up;
+			// Lighting: the vertex normal is a 50/50 blend of the quad's face direction and world-up
+			Vec3 normal = GetQuadNormal(viewYaw);
 			Vec3 halfRight = new Vec3(cos * width / 2f, sin * width / 2f, 0f);
 			int c0 = builder.AddFaceCorner(new Vec3(-halfRight.x, -halfRight.y, height), normal, new Vec2(uMax, vMax), 0xFFFFFFFF);
 			int c1 = builder.AddFaceCorner(new Vec3(halfRight.x, halfRight.y, height), normal, new Vec2(uMin, vMax), 0xFFFFFFFF);

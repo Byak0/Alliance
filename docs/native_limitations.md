@@ -8,6 +8,9 @@ behaviors that Alliance works around or relies on. It exists so that:
 - **Claims stay accountable.** Every entry carries a verification status and evidence.
   Unfounded folklore (a workaround paid forever for a bug that no longer exists) is a bug.
 
+FakeArmy-specific documentation (fake agents, impostor capture pipeline, materials,
+batching, LOD): [docs/FakeArmy.md](FakeArmy.md).
+
 ## Rules
 
 1. Every entry must have an **anchor heading** (the slug is referenced from code comments — never rename an existing slug).
@@ -75,31 +78,28 @@ the flag is not view-local: the mission sky turns black while the tableau render
 black afterwards (only a scene reload restores it). Dedicated tableau scenes (character
 previews) are unaffected — they have their own scene and sky.
 
-- **Symptom**: mission sky turns black during/after an impostor capture that renders the
-  mission scene into a tableau.
-- **Workaround**: call `tableauView.SetSceneUsesSkybox(true)` after `AddTableau` (the engine
-  default is off) **and re-apply it on every render callback** (see
-  `tableau-view-flags-not-sticky`). Use an unlit backdrop quad behind the captured model for
-  the matte background instead of the clear color (unlit tableau display material + a small
-  solid-color texture, placed just behind the model and sized to the frustum).
-- **Affected**: `FakeImpostorCache.EnsureTableau`, `FakeImpostorCache.OnRender` (matte backdrop).
+- **Symptom**: mission sky turns black during/after a capture that renders the mission scene
+  into a tableau.
+- **Workaround**: never render the LIVE mission scene into a tableau — use a dedicated capture
+  scene (`FakeImpostorCaptureScene`) or a preview's own scene. The impostor capture scene also
+  re-asserts the skybox flag on every render callback (see `tableau-view-flags-not-sticky`).
+- **Affected**: `FakeImpostorCache.EnsureTableau`, `FakeImpostorCache.OnRender`.
 - **Status**: `verified` (in game: mission sky black after a capture, restored on scene reload;
   decompiled `Texture.CreateTableauTexture` shows the hardcoded `SetSceneUsesSkybox(false)`).
   The flag does not even survive from one tableau render to the next — see
   `tableau-view-flags-not-sticky`.
 
 ### tableau-view-flags-not-sticky
-Tableau view settings are not persistent across tableau renders. After the first render of a
-capture, the engine re-applies defaults (`SetSceneUsesSkybox(false)` among them): pass 0 (magenta)
-rendered the live mission sky, pass 1 (cyan) rendered the view's clear color, even though the
-whole recipe had been set once before the passes started. Native tableaus treat the settings as
-per-frame state.
+Tableau view settings are not persistent across tableau renders: the engine re-applies its own
+defaults (`SetSceneUsesSkybox(false)` among them) even when the recipe was set once before
+rendering started. Native tableaus treat the settings as per-frame state.
 
-- **Symptom**: a two-pass tableau capture renders different backgrounds per pass (sky then clear
-  color), and the difference matte sees that contrast as full agent coverage.
+- **Symptom**: a tableau capture renders with stale flags — e.g. the sky or the clear color
+  shows up instead of the expected background.
 - **Workaround**: re-apply the full recipe at the top of every continuous-render callback:
-  `SetRenderWithPostfx(true)`, `SetScene(scene)`, `SetSceneUsesSkybox(true)`,
-  `SetDeleteAfterRendering(false)`, `SetContinuousRendering(true)` - mirroring decompiled
+  `SetRenderWithPostfx(true)`, `SetScene(scene)`, `SetClearColor(...)`,
+  `SetSceneUsesSkybox(...)`, `SetDeleteAfterRendering(false)`, `SetContinuousRendering(true)` -
+  mirroring decompiled
   `Sandbox/View/Map/MapConversationTableau.CharacterTableauContinuousRenderFunction`.
 - **Affected**: `FakeImpostorCache.OnRender`.
 - **Status**: `verified` (decompiled native callback re-applies the recipe; captures showed the
@@ -107,184 +107,48 @@ per-frame state.
 
 ### scene-entity-moved-after-creation-culled
 A top-level `GameEntity` created at the scene origin, then moved with `SetGlobalFrame` to a far
-anchor (z = 1000 m for the in-mission impostor capture), is not re-registered in the scene's
-spatial structure and is frustum-culled at its new position. Entities that live in an
-already-rendered hierarchy (e.g. the fakes' scene root) render at their new frame normally.
+position, is not re-registered in the scene's spatial structure and is frustum-culled at its
+new position. Entities that live in an already-rendered hierarchy (e.g. the fakes' shared scene
+root) render at their new frame normally.
 
-- **Symptom**: the matte backdrop quad placed 1.2 m behind the capture model never appeared;
-  captures showed the mission sky / the view clear color instead of magenta/cyan, while the model
-  at the same anchor rendered.
-- **Workaround**: mark the quad `SetMobility(GameEntity.Mobility.Dynamic)` (native pattern for
-  runtime-moved entities), parent it to the fakes' scene root (`FakeAgent.Root.Parent`), set the
-  frame BEFORE `AddMultiMesh`, then `RecomputeBoundingBox()` and `SetReadyToRender(true)`.
-- **Affected**: `FakeImpostorCache.CreateBackdropEntity`.
-- **Status**: `verified` (in game: successful captures show magenta/cyan backdrop corners in
-  both passes, for foot, mounted and big-monster keys. The very first capture of a session can
-  fail once - corners show the sky - and succeed on the automatic in-mission retry, so a
-  one-time warm-up retry remains normal).
-
-### billboard-quad-orientation
-Bannerlord exposes three independent billboard mechanisms with different geometry contracts.
-`MaterialFlags.Billboard_3d` replaces the mesh basis with the camera's screen right/up axes
-(the quad must be authored in the local **XY** plane). `MaterialFlags.Billboard_2d` yaws a
-standing **XZ** quad around Z, but rotates the authored +Y face away from the camera
-(invisible from the player's side with back-face culling). `MetaMesh.SetBillboarding(BillboardType.Up)`
-with no material flag yaws a standing XZ quad toward the camera and keeps it upright, and
-`ClearMeshes()` resets the MetaMesh billboard property.
-
-None of these fit a heading atlas: the quad must pivot only in 90 deg steps when the view
-changes, never continuously. Impostor quads therefore use **no billboard at all** - a
-heading-locked XZ quad whose world yaw is `heading - view * 90 deg`, keeping its front within
-45 deg of the camera, rebuilt only when the atlas view changes (not per frame).
-
-- **Workaround**: `FakeAgent.BuildImpostorQuad` bakes the per-view yaw; `FakeImpostorBatch`
-  builds its own world-space XZ quads with the same baked yaw and atlas view per member.
-- **Affected**: `FakeAgent.BuildImpostorQuad`, `FakeAgent.RefreshImpostorView`,
-  `FakeImpostorBatch.AddQuad`.
-- **Status**: `verified` (all billboard modes were tested in game and removed; the
-  heading-locked quad is the surviving path).
-
-### impostor-material
-The impostor quad material is a per-quad **copy of the reference transparent material**
-`ze_gold_pile_tileable_transparent_noborder`: `pbr_metallic`, `alpha_test` (0.20),
-`GbufferAlphaBlend`, `TwoSided`. `FakeAgentImpostor.CreateImpostorMaterial()` returns the copy and
-`FakeAgentImpostor.OnImpostorTextureReady` binds the keyed atlas to `DiffuseMap`. Individual quads and merged
-batches use the same helper, so they cannot diverge.
-
-- **Why a copy of a shipped material**: material shader flags are **per shader**, not global.
-  Hand-building a pbr material from a tableau copy wrote the wrong bits (`use_tableau_blending`
-  keeps `diffuse_alpha = 1.0` under `calculate_alpha_standart`, so the alpha test had nothing to
-  clip and the quad rendered opaque). Starting from the real transparent resource avoids the
-  whole flag table.
-- **Texture loader is part of the recipe**: `Texture.CreateFromMemory` / `CreateFromByteArray`
-  produce a texture whose alpha the pbr sampler ignores. The keyed PNG must be loaded with
-  `Texture.CreateTextureFromPath`, which takes a path **relative to a `PlatformFileType`
-  root** - an absolute directory returns `null`, which silently falls back to
-  `Texture.LoadTextureFromPath` (the no-alpha loader), and there is no "module" root type
-  (`PlatformFileType` = User / Application / Temporary only). The atlas therefore lives in
-  the module folder (the store) and is copied once per load into the host's
-  **ProgramData** staging folder (`PlatformFileType.Application`, `<ModuleName>/Impostors`)
-  for the engine to load.
-  The chosen loader is logged once per session; anything other than `CreateTextureFromPath`
-  means the alpha cutout is degraded, and a bounded per-frame retry re-asks the native loader.
-- **Visibility mask**: `VisibilityMaskFlags.Final` is only `0x1`; the shadow passes are
-  `ShadowStatic = 0x10` and `ShadowDynamic = 0x20`. Impostor MetaMeshes (individual and batch
-  slots) are published with `DefaultStatic` (`0x31`); hidden double-buffer slots use `0`.
-- **Lighting orientation**: the atlas carries baked mission lighting, so `pbr_metallic` would
-  light the quad a second time. With a per-face normal, brightness swung with the quad heading
-  (harsh lit/dark bands across a crowd). Impostor quads therefore use a **world-up vertex
-  normal**: N.L becomes constant for every heading, while the shadow map still darkens quads
-  standing in shadow. The flat quads can still let the background show between overlapping
-  silhouettes at grazing angles - that is geometry, not alpha.
-- **Files written at runtime**: the atlas is persisted per host at
-  `Modules/<host module>/Impostors/<key>_alpha_<tag>.png` and reused across sessions while the
-  mission time of day stays within 0.75 h. A copy is staged in
-  `Documents/Mount and Blade II Bannerlord/Alliance/Impostors/` for the engine loader; both are
-  auto-created caches and safe to delete. Per-view raw dumps (`*_<tag>_v<view>_f<frame>_p<pass>.png`)
-  are transient and removed after a successful matte.
-- **Affected**: `FakeAgentImpostor.CreateImpostorMaterial`, `FakeAgentImpostor.ImpostorShadowVisibilityMask`,
-  `FakeAgentImpostor.OnImpostorTextureReady`, `FakeImpostorCache.LoadKeyedTexture`,
-  `FakeImpostorBatch.Rebuild`.
-- **Status**: `verified` (in-game alpha cutout with the gold-pile material loaded through
-  `CreateTextureFromPath`; the world-up normal gives stable brightness across headings with
-  correct shadow darkening; the atlas alpha is effectively binary (0/255), so the alpha-test
-  threshold is not what makes the background show through between silhouettes).
-
-### impostor-multiview-atlas
-A single front-view billboard is deceptive as soon as the camera sees a fake from the side or
-behind: a formation facing away from the player still shows faces, and flanking columns look
-mirrored. The impostor texture carries four captures (front, right, back, left) in an atlas
-sampled by the quad's UVs instead of the full 0..1 range.
-
-- **Capture**: rotate the frozen capture model in 90 deg steps around its calibrated front yaw
-  (`_captureFrontYaw`), keeping the camera, sun and backdrop fixed so each side is lit by the
-  mission atmosphere. Frame the camera on the largest radial extent from the capture anchor
-  (not the AABB span): every view rotates around the anchor, and a mount's head reaches far in
-  front of the saddle, so span-based framing clipped the horse's head at the atlas edge. Every
-  rotation MUST re-apply the race scale baked into the entity frame (`FakeAgent.BodyScale`): a
-  fresh `Mat3` has unit basis vectors, and dropping the scale rendered giant races at
-  skeleton-native size inside a frame sized for their scaled bounds (human-sized impostors on a
-  giant quad). The matte step measures the alpha silhouette against the frame and warns when a
-  scaled race comes out implausibly short.
-- **Atlas**: one PNG per view/pose/pass; compose the magenta (and cyan) views for every pose
-  into a 4-column x 9-row atlas (512x2304 at 128x256 per tile, `ViewCount` columns,
-  `FrameCount = IdleFrame + WalkFrameCount` rows) in managed memory, then run the difference
-  matte/bleed on the whole atlas. The quad maps its 0..1 UV rectangle into one tile
-  (`FakeImpostorCache.GetTileUv`), so the atlas costs one texture and one draw call per batch -
-  no steady-state FPS cost, only capture time and texture memory. Tile UVs are inset by two
-  atlas texels (`TileInsetPixels`): sampling exactly on the tile boundary blended the top edge
-  of every quad with the bottom row of the tile above (the previous pose's feet/shadow),
-  drawing a line of pixels across the top of each billboard.
-- **Capture start**: the capture waits until `GameEntity.CheckResources(addToQueue, checkFaceResources)`
-  reports the body and mount meshes/textures as loaded (`FakeAgent.AreVisualResourcesReady`), on
-  top of `ModelSettleFrames` (armor/head resources stream in over a dozen frames; dumping earlier
-  baked headless/gearless first poses). The wait is capped by `MaxSettleFrames` so an unpumped
-  queue can never stall generation.
-- **Poses**: row 0 is the captured idle pose (standing/batched crowd); rows 1..8 are evenly
-  spaced walk poses, sampled per view by setting the body/mount/rider clip at
-  `phase = (row - 1) / WalkFrameCount` (idle at phase 0) and force-ticking the frozen skeleton
-  (`FakeAgent.SetCapturePose`). Batches are stationary by construction, so their merged mesh
-  always samples the idle row and needs no animation at all. MOVING fakes stay individual and
-  build one quad per pose for their current view, each quad in its OWN `MetaMesh` component
-  (`RebuildImpostorPoseMeshes`); animation then only toggles component visibility
-  (`ShowImpostorPose`). Per-submesh `Mesh.SetVisibilityMask` is NOT honored through a
-  `MetaMesh` (all pose quads render at once); `MetaMesh` masks are. The pose cadence comes
-  from `MBAnimation.GetAnimationDuration` of the captured walk clip
-  (`FakeImpostorCache.SetWalkCycleSeconds`), so one full atlas cycle takes the clip's real
-  duration; view rebuilds share the per-frame budget (`MaxViewRebuildsPerFrame`), so a mass
-  move costs visibility flips, not mesh rebuilds. Changing `WalkFrameCount` or the atlas
-  layout requires bumping `AtlasTag` so persisted atlases of the old layout are ignored.
-- **View choice**: `GetViewIndex(heading, origin, camera)` picks the sector from the fake's
-  actual heading relative to the camera (0 front, +90 right, 180 back, -90 left), matching the
-  capture rotation order. Merged batches bake per-member atlas UVs and heading-locked quad yaw
-  during their camera-drift rebuilds; individual/moving quads rebuild their pose set when the
-  sector changes (budgeted). Because the quad rotates with the fake instead of tracking the
-  camera, moving impostors stay visible from side and rear.
-- **Affected**: `FakeImpostorCache` (`ViewCount`, `WalkFrameCount`, `IdleFrame`, `GetTileUv`,
-  `GetViewIndex`, `CurrentWalkFrame`, `SetWalkCycleSeconds`, `ComposeViewAtlas`,
-  `ApplyCaptureView`, `ApplyCapturePose`), `FakeImpostorBatch.AddQuad`, `FakeAgent`
-  (`RefreshImpostorView`, `RebuildImpostorPoseMeshes`, `EnsureImpostorPoseComponents`,
-  `ShowImpostorPose`, `BuildImpostorQuad`, `SetCapturePose`, `GetCaptureWalkCycleSeconds`,
-  `AreVisualResourcesReady`).
-- **Status**: `implemented` (four heading-locked views x (idle + 8 walk poses) at 128x256 per
-  tile; standing crowd is static, moving quads walk on a budgeted rebuild; atlas sizes and
-  view correctness verified in game, walk animation still awaiting an in-game check).
-
+- **Workaround**: parent runtime-moved entities to a rendered hierarchy (the fakes' scene root)
+  and/or set `SetMobility(GameEntity.Mobility.Dynamic)` (native pattern for runtime-moved
+  entities); set the frame BEFORE `AddMultiMesh`, then `RecomputeBoundingBox()` and
+  `SetReadyToRender(true)`. (The impostor capture no longer moves far entities — its empty
+  capture scene is local — but this applies to any future far-moved entity.)
+- **Affected**: the fake scene roots (`FakeAgentVisuals.GetOrCreateRoot`), impostor bodies.
+- **Status**: `verified` (in game: backdrop quads placed far behind the capture model were
+  culled until parented; confirmed before the backdrop was removed with the matte pipeline).
 
 ### tableau-postfx-aa-blends-capture-background
 Postfx anti-aliasing (FXAA/SMAA/temporal) and sharpening run after the scene compositing, so
-they mix the capture background into the model's silhouette pixels. A two-background difference
-matte cannot separate that mix exactly and bakes a colored fringe (vivid green/magenta specks
-on thin geometry); cloth simulation advancing between the two passes adds a geometry shift on
-top.
+they mix the capture background into the model's silhouette pixels of a tableau render.
 
-- **Symptom**: magenta/green rim or specks on impostor silhouettes, mostly on thin pikes,
-  plumes and banners.
-- **Workaround**: for the two matte passes clear the AA/sharpen bits in
-  `SceneView.SetPostfxConfigParams` (keep tonemapping/bloom: `0xFFFBF83F`), freeze the capture
-  model's skeleton **and** cloth (`SetClothComponentKeepStateOfAllMeshes(true)`), then bleed
-  fringe color from the nearest trusted pixel and drop fringe-only islands that still carry a
-  strong background hue.
-- **Affected**: `FakeImpostorCache` (capture pipeline + `CleanFringe`).
+- **Symptom**: colored rim or specks on captured silhouettes, mostly on thin pikes, plumes and
+  banners.
+- **Workaround**: clear the AA/sharpen bits in `SceneView.SetPostfxConfigParams` for capture
+  tableaus (keep tonemapping: `0xFFFBF83F`), and freeze the capture model's skeleton **and**
+  cloth (`SetClothComponentKeepStateOfAllMeshes(true)`) so every tile renders the same
+  silhouette.
+- **Affected**: `FakeImpostorCache.EnsureTableau/OnRender`.
 - **Status**: `verified` (temporal filter alone was not enough).
 
 ### cutout-mip-filtering-pulls-transparent-rgb
 Texture sampling (bilinear filtering and mip levels) averages RGB independently of alpha. An
-alpha-tested impostor cutout therefore blends the RGB of fully transparent texels into the visible
-edge. The difference matte left the magenta/cyan backdrop color in every transparent texel
-(alpha 0), so minified billboards showed a purple outline even though the visible texels
-themselves were clean.
+alpha-tested cutout therefore blends the RGB of fully transparent texels into the visible edge
+when the texture is minified.
 
-- **Symptom**: magenta (or cyan) fringe/halo around distant LOD2 impostors, strongest when the
-  quad is small; the full-resolution alpha PNG looks clean at the silhouette.
-- **Workaround**: alpha-bleed the texture before the engine builds mips: an 8-connected
-  multi-source BFS from every opaque texel fills the RGB of all other texels with the nearest
-  silhouette color (alpha untouched). Applied before saving the alpha PNG and to persisted PNGs
-  on load.
-- **Affected**: `FakeImpostorCache.BleedBackgroundColor`, `TryMatteFromDumps`,
-  `TryServeFromPersistedAlpha`.
-- **Status**: `verified` (every transparent texel carried the matte color; a plain downscale
-  reproduced the halo and the bled texture removed it).
+- **Symptom**: a colored fringe/halo around distant LOD2 impostors, strongest when the quad is
+  small; the full-resolution alpha PNG looks clean at the silhouette. During the matte era the
+  fringe was magenta/cyan (the backdrop color filled every transparent texel).
+- **State**: the alpha-bleed workaround (fill transparent RGB from the nearest opaque texel
+  before saving) was deleted with the difference matte. With clear-color-0 capture the
+  transparent texels are BLACK, so the potential fringe is now a dark outline instead — not yet
+  observed in game. If it shows up, reinstate an image-space bleed pass in
+  `FakeImpostorImage` before saving the atlas.
+- **Affected**: `FakeImpostorImage` (composition step).
+- **Status**: limitation `verified` (matte era: a plain downscale reproduced the halo and the
+  bled texture removed it); current workaround ABSENT — open item.
 
 ### kit-resource-queue-not-pumped
 The modding kit never pumps the deferred resource queue, so a `CheckResources` gate on
@@ -427,7 +291,7 @@ missions. Some of these have been patched out, but some comes directly from the 
 ### mat3-euler-convention
 `Mat3.ApplyEulerAngles` interprets components as x → side (pitch), y → forward (yaw), z → up (roll), in radians.
 
-- **Used by**: `FakeAgent.WeaponFrameOf` (item rotation from XML degrees).
+- **Used by**: `FakeAgentHelper.WeaponFrameOf` (item rotation from XML degrees).
 - **Status**: `verified` (decompiled `Mat3.ApplyEulerAngles`).
 
 ### monster-usage-paces
@@ -470,7 +334,7 @@ above (with status) or be deleted. Work through them when touching the related c
 |---|---|
 | `DirtyCommonPatcher.cs` (commented-out block) | Does `BigRangeLowResLocalPositionCompressionInfo` widening still help arrow-heavy scenarios after 1.2? |
 | `Patch_MultiplayerOptions*.cs`, `Patch_MissionPeer.cs`, `Patch_ActionSetCode.cs`, `Patch_AgentStatCalculateModel.cs`, `Patch_GameNetworkMessage.cs`, `Patch_AddTeam.cs`, `Patch_KeyBinder.cs` | Each patch's "why a clean override wasn't possible" should be stated in its header comment and, when it is a native bug, become an entry in section A. |
-| `FakeAgent.cs` | 1400+ lines carrying multiple pipeline claims (synchronous mesh loading, facial animation quirks, holster conventions). Split and extract its claims here. |
+| `FakeAgent.cs` | Split (2026-12) into FakeAgent + FakeAgentVisuals/Impostor/Helper/TierManager under `Core/FakeArmy` — see docs/FakeArmy.md; remaining claims (synchronous mesh loading, facial animation quirks, holster conventions) still to extract here. |
 | `PvCFlagDominationSpawningBehavior.cs` | "Copied from native, unusable" — is native's spawning behavior replaceable by `PvCSpawnBehavior` now? |
 | `TeamSelectView.cs` | Team-switch agent/controller ownership bug — our bug or native? Investigate, then document or delete the note. |
 | `SceneList.cs` | Full scene preload takes tens of seconds every mission load — engine cost or our scan cost? Measure before optimizing. |

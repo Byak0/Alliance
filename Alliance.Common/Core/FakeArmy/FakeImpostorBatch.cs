@@ -448,20 +448,19 @@ namespace Alliance.Common.Core.FakeArmy
 			// U runs from the +X corner to the -X corner: a viewer facing the quad (normal +Y) has
 			// +X on their LEFT, so u=0 must sit there or the texture reads mirrored (the Lod1
 			// reference rows made it visible).
-			int c0 = AddCorner(builder, origin, rotation, -width / 2f, height, uMax, vMax);
-			int c1 = AddCorner(builder, origin, rotation, width / 2f, height, uMin, vMax);
-			int c2 = AddCorner(builder, origin, rotation, width / 2f, 0f, uMin, vMin);
-			int c3 = AddCorner(builder, origin, rotation, -width / 2f, 0f, uMax, vMin);
+			Vec3 normal = FakeAgentImpostor.GetQuadNormal(yaw);
+			int c0 = AddCorner(builder, origin, rotation, normal, -width / 2f, height, uMax, vMax);
+			int c1 = AddCorner(builder, origin, rotation, normal, width / 2f, height, uMin, vMax);
+			int c2 = AddCorner(builder, origin, rotation, normal, width / 2f, 0f, uMin, vMin);
+			int c3 = AddCorner(builder, origin, rotation, normal, -width / 2f, 0f, uMax, vMin);
 			builder.AddFace(c0, c1, c2);
 			builder.AddFace(c0, c2, c3);
 		}
 
-		private static int AddCorner(MeshBuilder builder, Vec3 origin, Mat3 rotation, float x, float z, float u, float v)
+		private static int AddCorner(MeshBuilder builder, Vec3 origin, Mat3 rotation, Vec3 normal, float x, float z, float u, float v)
 		{
 			Vec3 world = origin + rotation.TransformToParent(new Vec3(x, 0f, z));
-			// World-up normal: the atlas already carries baked lighting, so only the sun shadow
-			// should modulate the quad. A per-face normal made brightness swing with heading.
-			return builder.AddFaceCorner(world, Vec3.Up, new Vec2(u, v), 0xFFFFFFFF);
+			return builder.AddFaceCorner(world, normal, new Vec2(u, v), 0xFFFFFFFF);
 		}
 
 		/// <summary>Clears every batch (scene teardown). Members fall back to their own quads.</summary>

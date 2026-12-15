@@ -171,7 +171,7 @@ namespace Alliance.Common.Core.FakeArmy
 #endif
 
 		/// <summary>The three default clips (idle / walk / run) a skeleton or a rider can play.</summary>
-		internal readonly struct DefaultClips
+		public readonly struct DefaultClips
 		{
 			public DefaultClips(string idle, string walk, string run) { Idle = idle; Walk = walk; Run = run; }
 			public string Idle { get; }
@@ -709,7 +709,7 @@ namespace Alliance.Common.Core.FakeArmy
 			else FakeAgentVisuals.RemoveAllRoots();
 		}
 
-		internal struct ClipLooper
+		public struct ClipLooper
 		{
 			private string _clipName;
 			private float _speed;
