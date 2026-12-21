@@ -20,10 +20,9 @@ namespace Alliance.Common.Core.FakeArmy
 		// a billboard. Enter/exit radii provide hysteresis so boundary fakes do not oscillate.
 		private const float Lod0EnterDistance = 18f;
 		private const float Lod0ExitDistance = 26f;
-		public const float Lod1EnterDistance = 40f;
+		private const float Lod1EnterDistance = 40f;
 		private const float Lod1ExitDistance = 55f;
-		/// <summary>Hard LOD1 cap: skeleton fakes are far cheaper than impostor rebuilds but
-		/// still cost memory/draw data - the promotion budget never exceeds this count.</summary>
+		/// <summary>Hard LOD1 cap: the promotion budget never exceeds this count.</summary>
 		private const int MaxLod1Fakes = 512;
 		/// <summary>How often the candidate set is re-scanned. The actual tier switches are
 		/// spread over frames by a small time budget (see <see cref="TierApplyBudgetMs"/>), so a
@@ -36,10 +35,10 @@ namespace Alliance.Common.Core.FakeArmy
 		private const int MaxLod1DemotionsPerScan = 192;
 		private const int MaxLod1SwapsPerScan = 64;
 		/// <summary>Billboards outside this camera cone (≈ ±60°) never promote to Lod1.</summary>
-		public const float MinPromoteAlignment = 0.5f;
+		private const float MinPromoteAlignment = 0.5f;
 		/// <summary>In-radius Lod1 fakes BEHIND the camera (alignment below this) hold slots
 		/// donatable to a promotion - the demand-driven slot release (no proactive churn).</summary>
-		public const float BehindReleaseAlignment = 0.25f;
+		private const float BehindReleaseAlignment = 0.25f;
 		/// <summary>Per-frame time allowed for applying queued tier switches (skeleton creation
 		/// costs a fraction of a millisecond each): keeps switches off one frame instead of a
 		/// periodic burst.</summary>

@@ -5,10 +5,9 @@ using static Alliance.Common.Utilities.Logger;
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
 	/// <summary>
-	/// Lifecycle + progress of an impostor-bake session, shared by both host paths (kit bake
-	/// mission and MP lobby bake): hosts enqueue keys into FakeImpostorCache, call Start, Tick
-	/// every frame and react to Finished. Completed only moves forward: the capture pipeline
-	/// legitimately re-queues keys (retries, recaptures), so the outstanding count fluctuates.
+	/// Lifecycle + progress of an impostor-bake session, shared by both host paths (kit bake mission and MP lobby bake): 
+	/// hosts enqueue keys into FakeImpostorCache, call Start, Tick every frame and react to Finished. 
+	/// Completed only moves forward: the capture pipeline legitimately re-queues keys (retries, recaptures), so the outstanding count fluctuates.
 	/// </summary>
 	public static class ImpostorBakeController
 	{

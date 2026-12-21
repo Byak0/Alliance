@@ -234,16 +234,16 @@ namespace Alliance.Editor.Benchmarking
 	/// </summary>
 	public class AllianceBenchmarkMissionBehavior : MissionBehavior
 	{
-		private const int FakeCount = 10000;
+		private const int FakeCount = 20000;
 		/// <summary>Spawns are spread over ticks to avoid freezing the host for the whole batch.</summary>
-		private const int FakesPerTick = 250;
+		private const int FakesPerTick = 500;
 		private const double SettleDurationMs = 3000;
 		private const double MeasureDurationMs = 5000;
 		/// <summary>Cold-cache impostor generation streams one key at a time; a v15 atlas
 		/// captures 4 views x 2 matte passes, so measuring before it finishes reports capture
 		/// cost instead of steady-state crowd fps (the old 3 s settle was sized for cached v14
 		/// textures).</summary>
-		private const double TextureWaitTimeoutMs = 180000;
+		private const double TextureWaitTimeoutMs = 600000;
 		private const double TextureSettleDurationMs = 1000;
 
 		private readonly List<FakeAgent> _fakes = new List<FakeAgent>(FakeCount);
@@ -262,7 +262,26 @@ namespace Alliance.Editor.Benchmarking
 		private string _csvPath;
 		// Spawn batch state (only meaningful during Spawning).
 		private int _nextFakeIndex;
-		private List<AllianceData.CharacterDefinition> _spawnCharacters;
+			private List<ClassTrio> _spawnTrios;
+		private (int Row, int Col, byte Role)[] _groupLayout;
+
+		/// <summary>One MP class division's characters, grouped in the benchmark from the
+		/// shared id prefix of the native naming (…_troop / …_hero / …_banner_bearer).</summary>
+		private sealed class ClassTrio
+		{
+			public ClassTrio(string division) { Division = division; }
+			public readonly string Division;
+			public AllianceData.CharacterDefinition Troop;
+			public AllianceData.CharacterDefinition Hero;
+			public AllianceData.CharacterDefinition Banner;
+
+			public void Set(string suffix, AllianceData.CharacterDefinition character)
+			{
+				if (suffix == "_troop") Troop = character;
+				else if (suffix == "_hero") Hero = character;
+				else if (suffix == "_banner_bearer") Banner = character;
+			}
+		}
 		private Vec3 _spawnOrigin;
 		private Vec3 _spawnForward;
 		/// <summary>F2 toggles the automatic distance-based LOD for the current crowd.</summary>
@@ -301,6 +320,27 @@ namespace Alliance.Editor.Benchmarking
 			}
 		}
 
+		private int _censusFrameCounter;
+		private int _peakTexPending;
+		private int _peakHiddenIndividual;
+
+		/// <summary>Sampled visibility census: texture-pending / hidden-individual impostor
+		/// counts, tracking the PEAKS across the perf window (the per-window snapshot missed
+		/// the transient invisible states).</summary>
+		private void SampleVisibilityCensus()
+		{
+			int texPending = 0, hiddenIndividual = 0;
+			for (int i = 0; i < _fakes.Count; i++)
+			{
+				FakeAgent fake = _fakes[i];
+				if (fake == null || fake.Tier != FakeAgent.FakeAgentTier.Lod2Impostor) continue;
+				if (fake.IsImpostorTexturePending) texPending++;
+				if (fake.IsImpostorHiddenWhileIndividual) hiddenIndividual++;
+			}
+			if (texPending > _peakTexPending) _peakTexPending = texPending;
+			if (hiddenIndividual > _peakHiddenIndividual) _peakHiddenIndividual = hiddenIndividual;
+		}
+
 		public override void OnPreDisplayMissionTick(float dt)
 		{
 			base.OnPreDisplayMissionTick(dt);
@@ -308,6 +348,11 @@ namespace Alliance.Editor.Benchmarking
 			float frameMs = (float)(_frameWatch.Elapsed.TotalMilliseconds - _lastFrameRealMs);
 			_lastFrameRealMs = _frameWatch.Elapsed.TotalMilliseconds;
 			if (frameMs > 0 && frameMs < 1000 && _phase == Phase.Measuring) _frameMs.Add(frameMs);
+
+			// Sampled visibility census: the per-window snapshot missed the TRANSIENT
+			// invisible states (the mover invisibility happens between windows) - sample
+			// every 5th frame and track the peaks for the perf line.
+			if (++_censusFrameCounter % 5 == 0) SampleVisibilityCensus();
 
 			// Tick the crowd each frame: Lod2 billboards must yaw toward the actual render camera,
 			// especially while verifying the atlas side/rear views with the free camera. Fall
@@ -328,7 +373,7 @@ namespace Alliance.Editor.Benchmarking
 				Log($"[AllianceBenchmark] automatic LOD {(_autoTierEnabled ? "ON" : "OFF")}.", LogLevel.Warning);
 			}
 			_tickWatch.Restart();
-			if (_autoTierEnabled) FakeAgentTierManager.UpdateTiers(dt, cameraOrigin, _fakes);
+			if (_autoTierEnabled) FakeAgentTierManager.UpdateTiers(dt, cameraOrigin, _fakes, GetCameraForward());
 			_tierMsAccum += _tickWatch.Elapsed.TotalMilliseconds;
 			LogPerfWindow(nowMs);
 
@@ -340,9 +385,9 @@ namespace Alliance.Editor.Benchmarking
 			else if (_phase == Phase.Settling && nowMs >= _phaseEnd)
 			{
 				// Wait for cold-cache impostor textures before measuring: generation streams one
-				// key at a time and a v20 atlas captures 4 views x 9 poses x 2 passes (72
-				// renders). Measuring during it reports texture capture/streaming cost, not
-				// the steady-state crowd.
+				// key at a time and a v2 atlas captures 8 views x 17 poses x 2 passes (272
+				// renders) per key - Measuring during it reports texture capture/streaming cost,
+				// not the steady-state crowd.
 				if (FakeImpostorCache.HasPendingTextures && nowMs - _phaseEnd < TextureWaitTimeoutMs)
 				{
 					if (!_waitingTexturesLogged)
@@ -384,6 +429,17 @@ namespace Alliance.Editor.Benchmarking
 			return Mission.MainAgent?.Position ?? Vec3.Zero;
 		}
 
+		private Vec3 GetCameraForward()
+		{
+			try
+			{
+				if (ScreenManager.TopScreen is MissionScreen missionScreen && missionScreen.CombatCamera != null)
+					return missionScreen.CombatCamera.Frame.rotation.f;
+			}
+			catch { }
+			return Vec3.Zero;
+		}
+
 		/// <summary>Rolling simulation/render split for the log (Debug, ~10 s at 150 fps). The
 		/// average frame time includes rendering and the host-driven batch rebuilds; the two
 		/// timed columns cover only the benchmark's own fake tick and tier update.</summary>
@@ -394,38 +450,50 @@ namespace Alliance.Editor.Benchmarking
 			if (_perfFrames < 1800) return;
 			double windowMs = nowMs - _perfWindowStartMs;
 			double avgFps = windowMs > 0 ? _perfFrames * 1000.0 / windowMs : 0;
-			int lod0 = 0, lod1 = 0, lod2 = 0, moving = 0;
+			int lod0 = 0, lod1 = 0, lod2 = 0, moving = 0, hiddenL1 = 0, hiddenL2 = 0, hiddenIndividual = 0, stalePosL1 = 0, stalePosL2 = 0, texPending = 0;
+			int peakTexPending = _peakTexPending, peakHiddenIndividual = _peakHiddenIndividual;
 			for (int i = 0; i < _fakes.Count; i++)
 			{
 				FakeAgent fake = _fakes[i];
 				if (fake == null) continue;
 				if (fake.Tier == FakeAgent.FakeAgentTier.Lod0FullVisuals) lod0++;
-				else if (fake.Tier == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton) lod1++;
-				else lod2++;
+				else if (fake.Tier == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton) { lod1++; if (fake.IsVisuallyHidden) hiddenL1++; if (fake.IsVisualPositionStale) stalePosL1++; }
+				else
+				{
+					lod2++;
+					if (fake.IsVisuallyHidden) hiddenL2++;
+					if (fake.IsImpostorHiddenWhileIndividual) hiddenIndividual++;
+					if (fake.IsVisualPositionStale) stalePosL2++;
+					if (fake.IsImpostorTexturePending) texPending++;
+				}
 				if (fake.IsMoving) moving++;
 			}
 			if (_fakes.Count > 0)
 			{
-				Log($"[AllianceBenchmark] perf: {avgFps:0.0} fps avg, {_fakes.Count} fakes (lod0 {lod0} / lod1 {lod1} / lod2 {lod2}, moving {moving}), fake tick {_tickMsAccum / _perfFrames:0.000} ms/frame, tier update {_tierMsAccum / _perfFrames:0.000} ms/frame (queued {FakeAgentTierManager.PendingTierChangeCount}), phase {_phase}; {FakeImpostorBatch.GetDiagnostics()}.", LogLevel.Debug);
+				Log($"[AllianceBenchmark] perf: {avgFps:0.0} fps avg, {_fakes.Count} fakes (lod0 {lod0} / lod1 {lod1} / lod2 {lod2}, moving {moving}, HIDDEN l1 {hiddenL1} / l2 {hiddenL2} (indiv {hiddenIndividual}), TEX-PENDING l2 {texPending} (peak {peakTexPending}), STALE-POS l1 {stalePosL1} / l2 {stalePosL2}), fake tick {_tickMsAccum / _perfFrames:0.000} ms/frame, tier update {_tierMsAccum / _perfFrames:0.000} ms/frame (queued {FakeAgentTierManager.PendingTierChangeCount}), cache tick {FakeImpostorCache.LastTickCostMs:0.000} ms, impostor pivot {FakeAgent.PivotTotalMs:0.000} ms, switches {FakeAgent.PromoteCount}p/{FakeAgent.DemoteCount}d @ {FakeAgent.AvgPromoteMs:0.00}/{FakeAgent.AvgDemoteMs:0.00} ms {FakeAgent.GetTierSwitchBreakdown()}, {FakeAgent.GetLod1PoolDiagnostics()}, {FakeAgent.GetLod1CreateBreakdown()}, phase {_phase}; {FakeImpostorBatch.GetDiagnostics()}.", LogLevel.Debug);
 			}
 			_perfFrames = 0;
 			_tickMsAccum = 0;
 			_tierMsAccum = 0;
+			_peakTexPending = 0;
+			_peakHiddenIndividual = 0;
+			FakeAgent.ResetTierSwitchStats();
+			FakeAgent.ResetLod1PoolDiagnostics();
+			FakeAgent.ResetLod1CreateBreakdown();
+			FakeAgent.ResetPivotTotal();
 			_perfWindowStartMs = nowMs;
 		}
 
 		private void StartCrowd()
 		{
-			Log($"[AllianceBenchmark] spawning {FakeCount} fakes (Lod1)...", LogLevel.Warning);
-			List<AllianceData.CharacterDefinition> characters = AllianceData.Instance.GetMultiplayerCharacters()
-				?.Where(c => (c.CultureId == "isengard" || c.CultureId == "rohan" || c.CultureId == "monsters") && c.EquipmentRosters.Count > 0)
-				.Take(40).ToList();
-			if (characters == null || characters.Count == 0)
+			Log($"[AllianceBenchmark] spawning {FakeCount} fakes ({FakeCount / GroupSize} groups of {GroupSize})...", LogLevel.Warning);
+			_spawnTrios = BuildClassTrios();
+			if (_spawnTrios.Count == 0)
 			{
-				Log("[AllianceBenchmark] no characters to dress fakes from.", LogLevel.Error);
+				Log("[AllianceBenchmark] no class trios to dress fakes from.", LogLevel.Error);
 				return;
 			}
-			_spawnCharacters = characters;
+			BuildGroupLayout();
 			_spawnOrigin = Mission.MainAgent?.Position ?? Vec3.Zero;
 			_spawnForward = Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f);
 			_spawnForward.z = 0f;
@@ -436,31 +504,96 @@ namespace Alliance.Editor.Benchmarking
 			_phase = Phase.Spawning;
 		}
 
-		/// <summary>Movement test: orders a large slice of the crowd (every 5th fake, up to
-		/// 2000) to walk ~20 m sideways. Moving impostors leave their batch, billboard
-		/// individually and rejoin on arrival - watch for orientation pops, texture size changes,
-		/// lost quads, and ground following (trolls must not end up floating).</summary>
-		private const int MoveTestMaxFakes = 5000;
-		private const int MoveTestStride = 1;
+		private List<ClassTrio> BuildClassTrios()
+		{
+			Dictionary<string, ClassTrio> byDivision = new Dictionary<string, ClassTrio>(StringComparer.Ordinal);
+			foreach (AllianceData.CharacterDefinition character in AllianceData.Instance.GetMultiplayerCharacters() ?? new List<AllianceData.CharacterDefinition>())
+			{
+				if (character?.EquipmentRosters == null || character.EquipmentRosters.Count == 0) continue;
+				string id = character.Id ?? "";
+				string suffix = id.EndsWith("_hero") ? "_hero"
+					: id.EndsWith("_banner_bearer") ? "_banner_bearer"
+					: id.EndsWith("_troop") ? "_troop"
+					: null;
+				if (suffix == null) continue;
+				string division = id.Substring(0, id.Length - suffix.Length);
+				if (!byDivision.TryGetValue(division, out ClassTrio trio))
+				{
+					trio = new ClassTrio(division);
+					byDivision[division] = trio;
+				}
+				trio.Set(suffix, character);
+			}
+			List<ClassTrio> trios = byDivision.Values.Where(t => t.Troop != null).ToList();
+			Log($"[AllianceBenchmark] {trios.Count} class trio(s) available.", LogLevel.Warning);
+			return trios;
+		}
+
+		private const int GroupSize = 1000;
+		private const int GroupColumns = 50;
+		private const int GroupsPerLine = 5;
+		private const float GroupSpacing = 80f;
+		private const float LineSpacing = 32f;
+
+		/// <summary>Slot map of one group (1000 fakes): troops fill the 40x25 block row-major,
+		/// the hero stands one rank ahead of the front row (centered), 10 banner bearers are
+		/// spread through the block. Role: 0 troop, 1 hero, 2 banner bearer.</summary>
+		private void BuildGroupLayout()
+		{
+			(int, int)[] bannerCells = { (3, 8), (3, 31), (8, 8), (8, 31), (11, 8), (11, 31), (14, 8), (14, 31), (17, 8), (17, 31) };
+			HashSet<(int, int)> bannerSet = new HashSet<(int, int)>(bannerCells);
+			_groupLayout = new (int Row, int Col, byte Role)[GroupSize];
+			_groupLayout[0] = (-1, GroupColumns / 2, 1);
+			int bannersPlaced = 0;
+			for (int slot = 1; slot < GroupSize; slot++)
+			{
+				int row = slot / GroupColumns;
+				int col = slot % GroupColumns;
+				if (bannersPlaced < bannerCells.Length && bannerSet.Contains((row, col)))
+				{
+					_groupLayout[slot] = (row, col, 2);
+					bannersPlaced++;
+				}
+				else _groupLayout[slot] = (row, col, (byte)0);
+			}
+		}
+
+		/// <summary>Movement test: orders the first groups (full blocks, every tier) to walk
+		/// ~20 m sideways. Moving impostors leave their batch, billboard individually and
+		/// rejoin on arrival - watch for orientation pops, texture size changes, lost quads,
+		/// and ground following (trolls must not end up floating).</summary>
+		private const int MoveTestGroups = 10;
 
 		private void MoveSomeFakes()
 		{
 			if (_fakes.Count == 0) return;
+			// Diagnostics: how many fakes the previous order left still walking (stranded?),
+			// and how many are invalid and thus excluded from this one.
+			int stillWalking = 0;
+			int invalid = 0;
+			for (int i = 0; i < _fakes.Count; i++)
+			{
+				FakeAgent fake = _fakes[i];
+				if (fake == null) continue;
+				if (!fake.IsValid) invalid++;
+				else if (fake.IsMoving) stillWalking++;
+			}
 			Vec3 forward = Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f);
 			forward.z = 0f;
 			forward = forward.LengthSquared > 0.0001f ? forward.NormalizedCopy() : new Vec3(0f, 1f, 0f);
 			Vec3 right = new Vec3(-forward.y, forward.x, 0f);
+			int limit = Math.Min(MoveTestGroups * GroupSize, _fakes.Count);
 			int moved = 0;
-			for (int i = 0; i < _fakes.Count && moved < MoveTestMaxFakes; i += MoveTestStride)
+			for (int i = 0; i < limit; i++)
 			{
 				FakeAgent fake = _fakes[i];
-				if (fake == null || !fake.IsValid || fake.Tier != FakeAgent.FakeAgentTier.Lod2Impostor) continue;
+				if (fake == null || !fake.IsValid) continue;
 				Vec3 start = fake.Root.GlobalPosition;
 				Vec3 destination = start + right * 20f;
 				fake.MoveTo(new MatrixFrame(Mat3.Identity, destination), followGround: true);
 				moved++;
 			}
-			Log($"[AllianceBenchmark] {moved} impostors ordered to walk 20 m sideways with ground following (leave batch -> individual billboards -> rejoin).", LogLevel.Warning);
+			Log($"[AllianceBenchmark] {moved} fakes (first {MoveTestGroups} full groups) ordered to walk 20 m sideways (skipped {invalid} invalid, {stillWalking} still walking from a previous order).", LogLevel.Warning);
 		}
 
 		/// <summary>Spawns the next FakesPerTick fakes; moves to Settling when done.</summary>
@@ -473,17 +606,19 @@ namespace Alliance.Editor.Benchmarking
 			int end = Math.Min(_nextFakeIndex + FakesPerTick, FakeCount);
 			for (int i = _nextFakeIndex; i < end; i++)
 			{
-				// Same character down each COLUMN so the Lod1 front rows and the Lod2 rows behind
-				// them are directly comparable side by side (no dynamic LOD switching yet).
-				int row = i / PerRow;
-				int col = i % PerRow;
-				AllianceData.CharacterDefinition character = _spawnCharacters[col % _spawnCharacters.Count];
-				MatrixFrame frame = SpawnFrame(i, FakeCount, _spawnOrigin, _spawnForward);
+				int group = i / GroupSize;
+				int within = i % GroupSize;
+				(int row, int col, byte role) = _groupLayout[within];
+				ClassTrio trio = _spawnTrios[group % _spawnTrios.Count];
+				AllianceData.CharacterDefinition character = role == 1 ? trio.Hero ?? trio.Troop
+					: role == 2 ? trio.Banner ?? trio.Troop
+					: trio.Troop;
+				MatrixFrame frame = SpawnFrame(group, row, col);
 				FakeAgent fake = new FakeAgent(Mission.Scene, frame, character, character.CultureId,
 					name: $"bench_{i}_{character.Id}",
-					// Front rows: Lod1 (real skeletons) as the reference; everything behind: Lod2
-					// billboards. Lod0 (native body generator) pops FaceGen asserts in a live mission.
-					tier: row < Lod1Rows ? FakeAgent.FakeAgentTier.Lod1SimpleSkeleton : FakeAgent.FakeAgentTier.Lod2Impostor,
+					// Troops spawn as billboards (auto-tier places them); heroes/banner bearers
+					// spawn as skeletons - the tier manager pins them to LOD1.
+					tier: role == 0 ? FakeAgent.FakeAgentTier.Lod2Impostor : FakeAgent.FakeAgentTier.Lod1SimpleSkeleton,
 					register: false,
 					autoTier: true);
 				if (!fake.IsValid)
@@ -503,18 +638,19 @@ namespace Alliance.Editor.Benchmarking
 		}
 
 		/// <summary>Block formation in front of the anchor, each fake facing it (ground-following
-		/// when the scene has a heightmap).</summary>
-		private MatrixFrame SpawnFrame(int index, int total, Vec3 origin, Vec3 forward)
+		/// when the scene has a heightmap). Groups of 1000 stand in two lines of 10.</summary>
+		private MatrixFrame SpawnFrame(int group, int row, int col)
 		{
-			// 100-wide rows at 1.5 m: 10k fakes form a ~150 x 150 m dense block.
+			// 40-wide blocks at 1.5 m: each group is a ~60 x 37 m block.
 			const float Spacing = 1.5f;
 			const float StartDistance = 5f;
-			Vec3 right = new Vec3(-forward.y, forward.x, 0f);
-			int row = index / PerRow;
-			int col = index % PerRow;
-			Vec3 pos = origin
-				+ forward * (StartDistance + row * Spacing)
-				+ right * ((col - (PerRow - 1) * 0.5f) * Spacing);
+			Vec3 right = new Vec3(-_spawnForward.y, _spawnForward.x, 0f);
+			int line = group / GroupsPerLine;
+			int groupInLine = group % GroupsPerLine;
+			Vec3 pos = _spawnOrigin
+				+ _spawnForward * (StartDistance + line * LineSpacing + row * Spacing)
+				+ right * ((groupInLine - (GroupsPerLine - 1) * 0.5f) * GroupSpacing
+					+ (col - (GroupColumns - 1) * 0.5f) * Spacing);
 			try
 			{
 				if (Mission.Scene.HasTerrainHeightmap)
@@ -522,14 +658,14 @@ namespace Alliance.Editor.Benchmarking
 					Mission.Scene.GetTerrainHeightAndNormal(pos.AsVec2, out float height, out _);
 					pos.z = height;
 				}
-				else pos.z = origin.z;
+				else pos.z = _spawnOrigin.z;
 			}
 			catch
 			{
 				// Native call can throw on scenes without usable terrain data - fall back to the anchor height.
-				pos.z = origin.z;
+				pos.z = _spawnOrigin.z;
 			}
-			Vec3 toAnchor = origin - pos;
+			Vec3 toAnchor = _spawnOrigin - pos;
 			toAnchor.z = 0f;
 			Mat3 rotation = Mat3.Identity;
 			rotation.ApplyEulerAngles(new Vec3(0f, 0f, toAnchor.AsVec2.RotationInRadians));
@@ -542,7 +678,8 @@ namespace Alliance.Editor.Benchmarking
 			_fakes.Clear();
 			// Always re-arm: a completed run ends in Done and Delete must allow another Insert.
 			_nextFakeIndex = 0;
-			_spawnCharacters = null;
+			_spawnTrios = null;
+			_groupLayout = null;
 			_phase = Phase.Idle;
 			Log($"[AllianceBenchmark] crowd despawned ({reason}).", LogLevel.Warning);
 		}

@@ -34,6 +34,13 @@ Tiering is chosen at creation (`tier:` constructor parameter), switched at runti
 | `FakeImpostorImage.cs` | Pure pixel processing (PNG decode/encode, atlas composition) | internal |
 | `FakeImpostorFiles.cs` | File store/naming, frame-height sidecar, ProgramData staging | internal |
 | `FakeImpostorBatch.cs` | Merged meshes for STATIC impostors (one draw call per texture key) | public |
+| `FakeImpostorPreflight.cs` | Startup scan: enumerates expected impostor keys, reports missing atlases | public |
+| `ImpostorBakeTrigger.cs` | Menu-state detection + host dispatch (kit mission vs MP lobby background bake) | public |
+| `Bake/ImpostorBakeController.cs` | Bake-session lifecycle + progress (single owner for both host paths) | public |
+| `Bake/ImpostorBakeGameManager.cs` | Kit-path game manager + launcher + minimal mission opener | public |
+| `Bake/ImpostorBakeMissionBehavior.cs` | Kit-path glue: enumerate, enqueue, mission end | public |
+| `Bake/ImpostorBakeCaptureDebugTextureProvider.cs` | Live agent preview (capture render target) for the bake overlay | public |
+| `Bake/ImpostorBakeMissionView.cs` + `ImpostorBakeVM.cs` | Bake overlay (native LoadingWindow look), shared by both paths | public |
 
 ## Impostor capture pipeline
 
@@ -94,6 +101,78 @@ A thorax-bone facing calibration corrects models that spawn a quarter turn sidew
 The world height the texture covers is persisted in a `.frame` sidecar and sizes every quad
 of that key.
 
+## Preflight & impostor bake mission
+
+Generation is normally lazy: an atlas is only baked when a Lod2 fake actually requests its
+key (invisible quad until the texture arrives). To avoid that cold-start stutter mid-game,
+missing atlases are baked up front by a dedicated **bake mission** that doubles as a loading
+screen:
+
+1. `FakeImpostorPreflight` enumerates the expected keys from **ALL multiplayer characters
+   defined in the active modules** (`AllianceData.Instance.GetMultiplayerCharacters()` — the
+   single character source, shared with the benchmark crowd), expanded by every equipment
+   roster seed (mounted variants come free from mounted rosters, `swapColors` off). Sweeping
+   a scenario-referenced subset instead proved pointless: the bake must cover everything the
+   mods define. Multiple roster seeds can collapse to the same key (same
+   mounted flag) - one atlas covers them, requests are deduped by key. A key is
+   "present" by the same test the runtime lazy path uses: complete atlas PNG **and**
+   readable `.frame` sidecar.
+2. `ImpostorBakeTrigger.Tick()` (called from the Client and Editor SubModules'
+   `OnApplicationTick`) waits for a menu state (`GameStateManager.Current.ActiveState is
+   InitialState or LobbyState` — MP clients launched with `/multiplayer` go straight to the
+   native LobbyState and never see InitialState), then — when atlases are missing — starts
+   the bake. **The bake only ever runs in a menu state** (InitialState/LobbyState): it is the
+   enforced prebake, the client must never bake during gameplay — un-baked impostors simply
+   stay invisible in missions (runtime generation outside a bake session is disabled). Per
+   host:
+   - **Editor**: never auto-bakes (an automatic run spams asserts over the editor); the
+     manual "Bake Impostors" initial-state entry is the only kit path there.
+   - **Kit/SP client** (`Alliance.Client` launched without `/multiplayer`): auto-bakes on
+     `InitialState` — the initial menu is the only allowed bake moment, before any game
+     exists. Requires the CustomBattle module in the launcher's module set (the kit path
+     builds on the native `CustomGame`); the trigger probes whether that assembly was loaded
+     and skips with a log otherwise (no bake, no crash).
+   - **MP client**: fires on `LobbyState` (since `/multiplayer` clients never see
+     InitialState) and opens the mission inside the already-running MP game
+     (`MissionState.OpenNew`, no game manager — a `StartNewGame` over the live MP game
+     freezes the client, tested). The login screen cannot be hijacked: the MP game boots in
+     the background during it and pushes its lobby right after any takeover, NRE-ing
+     `MPLobbyVM` while the platform is not signed in (tested). The mission occupies the
+     screen when it opens, so players cannot join a server until the bake is done.
+   Kit auto attempts are bounded to two per session (a broken bake must not loop the host)
+   and re-armed after each bake session, so a timed-out bake retries once at the next menu;
+   the MP lobby bake runs once per session; a session's timeout scales with the key count
+   (`ImpostorBakeController`: 300 s floor + 20 s per expected key — a v2 atlas is 272 renders
+   per key, so a fixed cap stranded partial bakes). NOTE: an MP client's menu-time module set
+   is whatever the launcher selected (often just Native + Multiplayer + Alliance), so only
+   those modules' content is swept there; and the Impostors store is per host module (the kit
+   bakes into `Alliance.Editor/Impostors`, a client into `Alliance/Impostors`) - kit bakes do
+   NOT propagate to clients unless the folder is distributed with the module.
+3. The bake mission is MINIMAL on purpose: no player, no parties, no deployment, no combat -
+   `MissionState.OpenNew` prepends the native defaults (`BasicMissionHandler`,
+   `CasualtyHandler`, `AgentCommonAILogic`) and the behavior list is just the bake behavior
+   + its overlay, on a tiny native scene (`character_menu_new`, ~0.1 MB - instant load, and
+   no custom-battle deployment-zone requirement, which is what made MP battle maps assert).
+   `ImpostorBakeMissionBehavior` reloads the AllianceData character catalog (the menu-time
+   merged XML is module-dependent and can miss content characters), re-enumerates the
+   missing keys, queues them via `FakeImpostorCache.TryEnqueueGeneration` (bypasses the
+   in-memory `MaxTextures` cap: a bake persists to disk, and `OnMissionEnded` drops the
+   session textures when the mission ends), reports progress as statics, and calls
+   `Mission.EndMission()` once the queue drains plus a grace window - after completing the
+   native initial-spawn bookkeeping (`Mission.OnInitialSpawnCompleted` for both sides, which
+   an agent-less mission never triggers and whose absence asserts at end). `End` skips kit
+   sessions; MP sessions cannot be skipped (players would join servers on an un-baked cache).
+4. The Gauntlet overlay (`ImpostorBakeMissionView` + `ImpostorBakeVM` +
+   `GUI/Prefabs/FakeArmy/ImpostorBakeOverlay.xml`) is an OPAQUE full-screen loading screen:
+   title, status, progress bar, `done / total` and the key currently being captured. The
+   scene itself is never visible. Added explicitly to the mission's behavior list — NOT
+   `[DefaultView]`, so regular missions are never touched.
+
+After one successful bake the atlases are on disk and every later launch serves them from
+disk instantly (`TryServeFromPersistedAlpha`), so the mission only appears when something is
+actually missing. The capture pipeline itself is pumped by the host SubModule's
+`OnApplicationTick` exactly as in normal missions.
+
 ## Capture material
 
 `FakeAgentImpostor.CreateImpostorMaterial` builds the material from `Material.GetDefaultMaterial()`
@@ -111,6 +190,23 @@ The atlas is loaded through `Texture.CreateTextureFromPath` — the only engine 
 preserves alpha; it requires a path relative to a `PlatformFileType` root, and there is no
 "module" root type, so the atlas is copied once per load into the host's ProgramData staging
 folder (`PlatformFileType.Application`, `<ModuleName>/Impostors`).
+
+### MP client readback: R/B-swapped channels (workaround)
+
+The tableau readback (`Texture.SaveToFile`) yields the pixel channels **R and B swapped on
+MP client hosts** — verified by identical captures of the same character in both hosts
+differing by an exact R↔B swap (G identical per pixel). The swap happens in the engine's
+native RT→PNG dump (C++ side, `ITexture.SaveToFile`): the tableau render target's channel
+format apparently differs per host context (kit = RGBA, MP client = BGRA-like), and the
+dumper writes raw channels. Display output is unaffected (the on-screen render is correct),
+only the dumped PNG is swapped.
+
+Workaround: the trigger flags MP client hosts (`FakeImpostorCache.SwapRedBlueCaptures`,
+set when the host reaches the MP `LobbyState`), and the atlas composition counter-swaps
+R/B per pixel before writing (`FakeImpostorImage.ComposeAtlas`). The `TINT` diagnostic in
+the silhouette log prints the corrected colors and is the regression check: kit and MP
+values must match. If the native cause is ever identified (RT format selection), the
+counter-swap can be dropped.
 
 ## Quad rendering
 

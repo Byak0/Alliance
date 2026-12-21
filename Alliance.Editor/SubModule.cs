@@ -34,9 +34,7 @@ namespace Alliance.Editor
 		protected override void OnSubModuleLoad()
 		{
 			Common.SubModule.CurrentModuleName = ModuleId;
-			// Editor hosts never auto-bake impostors (the manual "Bake Impostors" entry is the
-			// only kit path here - an automatic run spams asserts over the editor).
-			ImpostorBakeTrigger.MarkEditorHost();
+			ImpostorBakeTrigger.IsEditorHost = true;
 
 			// Register and initialize Key Binder
 			List<Assembly> assemblies = new List<Assembly>

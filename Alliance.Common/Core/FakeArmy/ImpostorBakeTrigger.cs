@@ -26,8 +26,7 @@ namespace Alliance.Common.Core.FakeArmy
 		private static int _ticksWaiting;
 
 		/// <summary>Editor hosts never auto-bake; the Editor SubModule sets this at load.</summary>
-		public static bool IsEditorHost { get; private set; }
-		public static void MarkEditorHost() => IsEditorHost = true;
+		public static bool IsEditorHost;
 
 		/// <summary>True while the bake mission owns the application (trigger stays silent).</summary>
 		public static bool BakeRunning { get; private set; }
