@@ -217,9 +217,30 @@ namespace Alliance.Common.Core.FakeArmy
 
 		// Lod1: a raw skeleton wearing the character's meshes (body/clothing according to the skin,
 		// weapons on hand/holster bones, mount beside or under the rider).
+		// Lod1 creation phase accounting (perf diagnostics, read by the benchmark line).
+		private static readonly System.Diagnostics.Stopwatch _lod1CreateWatch = new System.Diagnostics.Stopwatch();
+		public static double Lod1EntityMs { get; private set; }
+		public static double Lod1DressMs { get; private set; }
+		public static int Lod1CreateCount { get; private set; }
+		public static void ResetLod1CreateStats() { Lod1EntityMs = 0; Lod1DressMs = 0; Lod1CreateCount = 0; }
+
 		internal static void GenerateVisualsForLod1(FakeAgent fake, Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn)
 		{
+			// Unmounted Lod1 bodies come from the pool (mounted fakes are never pooled: the
+			// native mount creation key is fake-specific).
+			string poolKey = BodyReuseEnabled ? BuildLod1PoolKey(fake, roster, weaponsDrawn) : null;
+			if (poolKey != null && TryTakePooledLod1(fake, poolKey, out GameEntity pooledBody))
+			{
+				fake._body = pooledBody;
+				fake._pooledVisualsKey = poolKey;
+				fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake._bodyScale));
+				fake._body.SetVisibilityExcludeParents(fake._visible);
+				// The next LOD2 period must re-aim the impostor body at the camera.
+				fake._impostorYawValid = false;
+				return;
+			}
 			fake._body = GameEntity.CreateEmpty(fake._scene, true, false, false);
+			_lod1CreateWatch.Restart();
 			GetOrCreateRoot(fake._scene).AddChild(fake._body);
 			fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake._bodyScale));
 			try
@@ -231,10 +252,138 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"{fake}: skeleton '{skin.Skeleton}' creation failed ({ex.Message}) - skipped.", LogLevel.Error);
 				fake._body.Remove(0);
 				fake._body = null;
+				Lod1EntityMs += _lod1CreateWatch.Elapsed.TotalMilliseconds;
+				Lod1DressMs += 0;
+				Lod1CreateCount++;
 				return;
 			}
+			Lod1EntityMs += _lod1CreateWatch.Elapsed.TotalMilliseconds;
+			_lod1CreateWatch.Restart();
 
 			Dress(fake, roster, skin, monster, color1, color2, weaponsDrawn, fake._cultureId);
+			Lod1DressMs += _lod1CreateWatch.Elapsed.TotalMilliseconds;
+			Lod1CreateCount++;
+			if (poolKey != null && fake._body != null && RegisterNewPooledLod1(fake, poolKey))
+			{
+				// The key must ONLY be set when the body was actually registered: an
+				// unregistered body with the key set would be LEAKED VISIBLE at its next
+				// demotion (ReturnPooledLod1 finds no entry and returns without hiding it).
+				fake._pooledVisualsKey = poolKey;
+			}
+		}
+		private sealed class Lod1PoolEntry
+		{
+			public string Key;
+			public GameEntity Body;
+		}
+
+		// Pooled (dressed, unmounted) Lod1 bodies: key -> free entities, plus the entry each
+		// fake currently holds. The cap must exceed the concurrent Lod1 population, else a
+		// share of promotions can never hit and keep paying the full rebuild.
+		private const int MaxLod1PoolEntries = 2048;
+		private static readonly Dictionary<string, Stack<Lod1PoolEntry>> _lod1PoolFree = new Dictionary<string, Stack<Lod1PoolEntry>>(StringComparer.Ordinal);
+		private static readonly Dictionary<FakeAgent, Lod1PoolEntry> _lod1PoolInUse = new Dictionary<FakeAgent, Lod1PoolEntry>();
+		private static int _lod1PoolSize;
+
+		/// <summary>Body reuse master switch (Lod1 pool + parked impostor bodies). Bodies are
+		/// swapped BETWEEN fakes. Impostor bodies park IN PLACE (mesh masks zeroed, the entity
+		/// never hidden nor teleported away - the render registration is never broken); pooled
+		/// Lod1 bodies hide at ENTITY level instead and are re-shown by the next take (the
+		/// LIFO take order keeps that hidden window short).</summary>
+		internal static bool BodyReuseEnabled = true;
+
+		private static bool TryTakePooledLod1(FakeAgent fake, string key, out GameEntity body)
+		{
+			body = null;
+			if (key == null) { _lod1PoolMisses++; return false; }
+			if (_lod1PoolFree.TryGetValue(key, out Stack<Lod1PoolEntry> free) && free.Count > 0)
+			{
+				// LIFO: the most recently returned body (usually the swap donor, nearest to
+				// the action) is taken first - the parked window stays minimal.
+				Lod1PoolEntry entry = free.Pop();
+				// Free -> in-use: the total count does not change.
+				if (entry.Body != null && entry.Body.WeakEntity.IsValid && entry.Body.Scene == fake._scene)
+				{
+					_lod1PoolInUse[fake] = entry;
+					body = entry.Body;
+					_lod1PoolHits++;
+					return true;
+				}
+				_lod1PoolSize--;
+			}
+			_lod1PoolMisses++;
+			return false;
+		}
+
+		private static int _lod1PoolHits;
+		private static int _lod1PoolMisses;
+
+		/// <summary>Pool reuse diagnostics for the benchmark perf line.</summary>
+		public static string GetLod1PoolDiagnostics()
+		{
+			int free = 0;
+			foreach (Stack<Lod1PoolEntry> stack in _lod1PoolFree.Values) free += stack.Count;
+			return $"pool {_lod1PoolSize} (free {free}) hits {_lod1PoolHits} misses {_lod1PoolMisses}";
+		}
+
+		public static void ResetLod1PoolDiagnostics()
+		{
+			_lod1PoolHits = 0;
+			_lod1PoolMisses = 0;
+		}
+
+		private static bool RegisterNewPooledLod1(FakeAgent fake, string key)
+		{
+			// Reuse disabled: nothing gets registered (bodies are destroyed on demotion).
+			if (!BodyReuseEnabled) return false;
+			// A body registered beyond the cap would leak in-use forever; returning false lets
+			// the caller destroy it normally (no _pooledVisualsKey set).
+			if (_lod1PoolSize >= MaxLod1PoolEntries) return false;
+			_lod1PoolInUse[fake] = new Lod1PoolEntry { Key = key, Body = fake._body };
+			_lod1PoolSize++;
+			return true;
+		}
+
+		/// <summary>Gives a fake's pooled Lod1 body back to the free list (or drops it when the
+		/// entity died with its scene), hidden and pushed on the LIFO stack: the next promotion
+		/// with the same appearance takes it first - the hidden window stays minimal.</summary>
+		internal static void ReturnPooledLod1(FakeAgent fake)
+		{
+			if (!_lod1PoolInUse.TryGetValue(fake, out Lod1PoolEntry entry)) return;
+			_lod1PoolInUse.Remove(fake);
+			if (entry.Body != null && entry.Body.WeakEntity.IsValid)
+			{
+				entry.Body.SetVisibilityExcludeParents(false);
+				if (!_lod1PoolFree.TryGetValue(entry.Key, out Stack<Lod1PoolEntry> free))
+				{
+					free = new Stack<Lod1PoolEntry>();
+					_lod1PoolFree[entry.Key] = free;
+				}
+				free.Push(entry);
+			}
+			else
+			{
+				// The entry died with its scene: it was counted in-use.
+				_lod1PoolSize--;
+			}
+		}
+		/// <summary>Destroys the whole Lod1 pool (mission teardown - entities die with the scene).</summary>
+		internal static void ClearLod1Pool()
+		{
+			foreach (Stack<Lod1PoolEntry> free in _lod1PoolFree.Values)
+				foreach (Lod1PoolEntry entry in free)
+					try { entry.Body?.Remove(0); } catch { }
+			_lod1PoolFree.Clear();
+			_lod1PoolInUse.Clear();
+			_lod1PoolSize = 0;
+		}
+
+		private static string BuildLod1PoolKey(FakeAgent fake, Dictionary<int, AllianceData.ItemDefinition> roster, bool weaponsDrawn)
+		{
+			if (fake._character == null || fake._scene == null) return null;
+			foreach (AllianceData.ItemDefinition item in roster.Values)
+				if (item != null && item.Kind == AllianceData.ItemKind.Mount) return null;
+			return $"{fake._character.Id}|{fake._equipmentSeed}|{fake._color1}|{fake._color2}|{fake._swapColors}|{weaponsDrawn}|{fake._cultureId}";
 		}
 
 		internal static void Dress(FakeAgent fake, Dictionary<int, AllianceData.ItemDefinition> roster, AllianceData.SkinDefinition skin, AllianceData.MonsterDefinition monster, uint color1, uint color2, bool weaponsDrawn, string cultureId, bool addBodyMeshes = true, int? preAttachedSlot = null)

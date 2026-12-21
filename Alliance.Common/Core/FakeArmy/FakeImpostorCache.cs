@@ -65,9 +65,11 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Which captured walk pose is being rendered (inside the current view).</summary>
 		private static int _captureFrame;
 
-		/// <summary>Impostor views packed into ONE atlas texture: front (+0°), right (+90°),
-		/// back (+180°), left (-90°) around the character's heading, captured by rotating the model.</summary>
-		internal const int ViewCount = 4;
+		/// <summary>Impostor views packed into ONE atlas texture, captured by rotating the
+		/// model: 8 sectors of 45° (front, right-front, right, ... back, ...) - the
+		/// intermediate views smooth the billboard orientation flips (the 4-sector quantize
+		/// flipped every 90°).</summary>
+		internal const int ViewCount = 8;
 		/// <summary>Per-tile capture resolution: the atlas is ViewCount tiles wide and
 		/// FrameCount tiles tall.</summary>
 		internal const int TileWidth = 128;
@@ -78,9 +80,10 @@ namespace Alliance.Common.Core.FakeArmy
 		private const float TileInsetPixels = 2f;
 		/// <summary>Walk-cycle poses sampled per view (moving impostors only): frame 0 is the
 		/// captured IDLE pose used by every standing/batched quad, frames 1..WalkFrameCount are
-		/// evenly spaced walk phases. Changing the tile layout requires bumping <see cref="AtlasTag"/>
-		/// so persisted atlases of the old layout are ignored.</summary>
-		internal const int WalkFrameCount = 8;
+		/// evenly spaced walk phases. Changing the tile layout requires bumping the store
+		/// <see cref="FakeImpostorFiles.Version"/> so persisted atlases of the old layout are
+		/// ignored and re-baked.</summary>
+		internal const int WalkFrameCount = 16;
 		/// <summary>Atlas row of the standing idle pose.</summary>
 		internal const int IdleFrame = 0;
 		/// <summary>Atlas rows: idle + every walk pose.</summary>
@@ -106,18 +109,39 @@ namespace Alliance.Common.Core.FakeArmy
 		internal static void GetViewUv(int view, out float uMin, out float uMax, out float vMin, out float vMax) =>
 			GetTileUv(view, IdleFrame, out uMin, out uMax, out vMin, out vMax);
 
+		/// <summary>The pbr texture-scaler args for an atlas tile (view, pose), under the
+		/// calibrated semantics UV' = UV * (x,y) + (z,w): the base UVs sample the tile
+		/// (view 0, pose 0), so the scale is 1 and the offsets shift to the target column
+		/// (view / ViewCount) and row (-frame / FrameCount). The insets cancel (every tile
+		/// insets alike).</summary>
+		internal static void GetTileArgs(int view, int frame, out float x, out float y, out float z, out float w)
+		{
+			view &= ViewCount - 1;
+			frame %= FrameCount;
+			if (frame < 0) frame += FrameCount;
+			x = 1f;
+			y = 1f;
+			z = (float)view / ViewCount;
+			w = -(float)frame / FrameCount;
+		}
+
 		/// <summary>Fallback walk-cycle duration when a key's clip duration was not recorded.</summary>
 		private const float DefaultWalkCycleSeconds = 1f;
 		/// <summary>Per-key duration (seconds) of the walk clip the poses were sampled from:
 		/// the eight captured poses span one full clip cycle, so the dwell per pose is
 		/// <c>duration / WalkFrameCount</c>.</summary>
 		private static readonly Dictionary<string, float> _walkCycleSeconds = new Dictionary<string, float>(StringComparer.Ordinal);
+		/// <summary>Per-key lockstep offset (key hash mod WalkFrameCount) - cached because
+		/// string.GetHashCode recomputes on every call and CurrentWalkFrame runs per moving
+		/// impostor per frame.</summary>
+		private static readonly Dictionary<string, int> _walkFrameOffsetByKey = new Dictionary<string, int>(StringComparer.Ordinal);
 		private static long _walkStartTimestamp;
 
 		internal static void SetWalkCycleSeconds(string key, float seconds)
 		{
 			if (string.IsNullOrEmpty(key) || seconds < 0.2f || seconds > 10f) return;
 			_walkCycleSeconds[key] = seconds;
+			_walkFrameOffsetByKey[key] = (key.GetHashCode() & 0x7fffffff) % WalkFrameCount;
 		}
 
 		private static float WalkCycleSeconds(string key)
@@ -126,22 +150,36 @@ namespace Alliance.Common.Core.FakeArmy
 			return DefaultWalkCycleSeconds;
 		}
 
-		/// <summary>Walk pose (1..WalkFrameCount) a MOVING fake of this key shows right now,
-		/// advancing at the captured walk clip's real duration. The per-key offset keeps a crowd
-		/// out of perfect lockstep. Standing fakes use <see cref="IdleFrame"/>.</summary>
-		internal static int CurrentWalkFrame(string key)
+		internal static float GetWalkCycleSeconds(string key) => WalkCycleSeconds(key);
+
+		internal static int GetWalkFrameOffset(string key)
+		{
+			return key != null && _walkFrameOffsetByKey.TryGetValue(key, out int offset) ? offset : 0;
+		}
+
+		/// <summary>Walk pose from the fake's cached cycle/offset (no dictionary lookups - the
+		/// refresh reads this per mover per frame).</summary>
+		internal static int CurrentWalkFrameFor(FakeAgent fake)
 		{
 			long now = System.Diagnostics.Stopwatch.GetTimestamp();
 			if (_walkStartTimestamp == 0) _walkStartTimestamp = now;
-			double seconds = (now - _walkStartTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency;
-			double phase = seconds / System.Math.Max(WalkCycleSeconds(key), 0.01f) * WalkFrameCount;
-			int offset = string.IsNullOrEmpty(key) ? 0 : (key.GetHashCode() & 0x7fffffff) % WalkFrameCount;
-			return 1 + ((int)phase + offset) % WalkFrameCount;
+			// Shared by every moving impostor of the frame: refresh at most twice per frame.
+			if (_walkSecondsCacheTimestamp == 0 || now - _walkSecondsCacheTimestamp > _walkSecondsCacheWindow)
+			{
+				_walkSecondsCacheTimestamp = now;
+				_walkSecondsCache = (now - _walkStartTimestamp) / (double)System.Diagnostics.Stopwatch.Frequency;
+			}
+			double phase = _walkSecondsCache / System.Math.Max(fake._walkCycleSecondsCached, 0.01f) * WalkFrameCount;
+			return 1 + ((int)phase + fake._walkFrameOffsetCached) % WalkFrameCount;
 		}
 
+		private static long _walkSecondsCacheTimestamp;
+		private static double _walkSecondsCache;
+		private static readonly long _walkSecondsCacheWindow = System.Diagnostics.Stopwatch.Frequency * 8 / 1000;
+
 		/// <summary>Picks the captured view for a fake with the given heading seen from the
-		/// given camera position: 0 when the camera is in front of it, 1 at its right side,
-		/// 2 behind, 3 at its left side (the same offsets the capture uses).</summary>
+		/// given camera position: one of the ViewCount capture sectors around the fake's
+		/// heading (45° each with 8 views, 0 in front - the same offsets the capture uses).</summary>
 		internal static int GetViewIndex(float headingYaw, Vec3 origin, Vec3 cameraOrigin)
 		{
 			Vec3 toCamera = cameraOrigin - origin;
@@ -179,16 +217,26 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Queued + in-flight texture keys (diagnostics).</summary>
 		public static int PendingTextureCount => _pending.Count + _inFlight.Count;
 
+		/// <summary>The MP client's tableau readback yields R/B-swapped channels (verified: MP
+		/// and kit captures of the same character differ by an exact R<->B swap). Set on MP
+		/// client hosts so composed atlases counter-swap and match the kit look.</summary>
+		public static bool SwapRedBlueCaptures { get; set; }
+
 		/// <summary>True while impostor textures are still queued, being captured, dumped or
 		/// matted. Benchmarks use this to avoid measuring the cold-cache capture (an atlas
-		/// captures 4 views x 9 poses = 36 renders per key) instead of
+		/// captures 8 views x 17 poses x 2 passes = 272 renders per key) instead of
 		/// steady-state crowd cost. The waiter list is NOT a signal: fakes stay registered to
 		/// receive later recaptures of their key.</summary>
 		public static bool HasPendingTextures => _current != null || _inFlight.Count > 0 || _pending.Count > 0 || _pendingDumpedKeys.Count > 0;
 
+		/// <summary>True while a bake session allows the capture pipeline to run.</summary>
+		public static bool RuntimeGenerationEnabled { get; set; }
+
 		/// <summary>Registers the impostor as a texture waiter and queues a generation request
 		/// (no-op when that key is already cached or queued). Returns false when the texture cap
-		/// was reached - the caller should fall back to a cached texture instead of waiting.</summary>
+		/// was reached - the caller should fall back to a cached texture instead of waiting.
+		/// Outside a bake session nothing is queued: the impostor is served from the pre-baked
+		/// atlas on disk, or stays invisible when none exists.</summary>
 		public static bool Enqueue(FakeAgent impostor, AllianceData.CharacterDefinition character, string cultureId, bool swapColors, int equipmentSeed, bool mounted)
 		{
 			string key = KeyOf(character, cultureId, swapColors, mounted);
@@ -198,8 +246,15 @@ namespace Alliance.Common.Core.FakeArmy
 				Register(impostor);
 				return true;
 			}
-			// Memory guard: every GENERATED impostor key owns a live tableau + render target for
-			// the rest of the session - uncapped generation lets crowd usage allocate unbounded.
+			if (!RuntimeGenerationEnabled)
+			{
+				// Outside a bake session: serve the pre-baked atlas from disk when available,
+				// otherwise the impostor stays invisible (no runtime capture).
+				Register(impostor);
+				ServeFromDiskIfAvailable(key);
+				return true;
+			}
+			// Generated keys own live tableaus + render targets for the session: cap them.
 			if (_textures.Count + _pending.Count + _inFlight.Count >= MaxTextures)
 			{
 				if (!_textureCapLogged)
@@ -219,6 +274,53 @@ namespace Alliance.Common.Core.FakeArmy
 		public static void Register(FakeAgent impostor) => _waitingImpostors.Add(impostor);
 		public static void Unregister(FakeAgent impostor) => _waitingImpostors.Remove(impostor);
 
+		// One disk-serve attempt per key per session (a missing file will not appear mid-session).
+		private static readonly HashSet<string> _diskServeAttempted = new HashSet<string>(StringComparer.Ordinal);
+
+		/// <summary>Serves a key from the persisted atlas on disk (plain PNG load, no capture
+		/// pipeline); keys without a complete stored atlas are skipped - those impostors stay
+		/// invisible.</summary>
+		private static void ServeFromDiskIfAvailable(string key)
+		{
+			if (string.IsNullOrEmpty(key) || !_diskServeAttempted.Add(key)) return;
+			if (_textures.ContainsKey(key) || _inFlight.Contains(key)) return;
+			try
+			{
+				if (!TryServeFromPersistedAlpha(key)) return;
+				if (_textures.TryGetValue(key, out Texture texture))
+				{
+					Log($"[FakeImpostorCache] '{key}' served from the pre-baked atlas on disk.", LogLevel.Debug);
+					AssignTexture(key, texture);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log($"[FakeImpostorCache] disk serve of '{key}' failed ({ex.Message}).", LogLevel.Debug);
+			}
+		}
+
+		/// <summary>Queues a generation request WITHOUT a waiting impostor (bake sessions): the
+		/// atlas is captured and persisted to disk, later sessions serve it via
+		/// <see cref="TryServeFromPersistedAlpha"/>. Bypasses MaxTextures (a bake drops
+		/// everything at mission end). No-op when the key is already cached or queued.</summary>
+		public static bool TryEnqueueGeneration(AllianceData.CharacterDefinition character, string cultureId, bool swapColors, int equipmentSeed)
+		{
+			bool mounted = FakeAgentImpostor.IsMountedRoster(null, character, equipmentSeed);
+			string key = KeyOf(character, cultureId, swapColors, mounted);
+			if (_textures.ContainsKey(key) || _inFlight.Contains(key) || _pending.Any(r => r.Key == key)) return false;
+			Request request = new Request { Key = key, Character = character, CultureId = cultureId, SwapColors = swapColors, EquipmentSeed = equipmentSeed, Mounted = mounted };
+			_requestByKey[key] = request;
+			_pending.Enqueue(request);
+			return true;
+		}
+
+		/// <summary>Generation work still queued, capturing, dumped-but-uncomposed or awaiting
+		/// an engine load. Bake progress: OutstandingGenerationCount down to 0.</summary>
+		public static int OutstandingGenerationCount => _pending.Count + _inFlight.Count + _pendingDumpedKeys.Count + _engineLoadRetries.Count;
+
+		/// <summary>Key currently being captured (status line), null when idle.</summary>
+		public static string CurrentCaptureKey => _current?.Key;
+
 		// Generated impostor textures keep engine-side resources alive for the session - cap them.
 		// 48 covers a full character sweep; below that, keys past the cap all shared ONE fallback
 		// texture and whole crowds rendered as a single character.
@@ -229,8 +331,22 @@ namespace Alliance.Common.Core.FakeArmy
 		/// OnApplicationTick (runs between missions too) - the only caller.</summary>
 		public static void Tick()
 		{
+			_tickCostWatch.Restart();
+			TickInternal();
+			LastTickCostMs = _tickCostWatch.Elapsed.TotalMilliseconds;
+		}
+
+		/// <summary>Cost of the last <see cref="Tick"/> (batch rebuilds, retries, capture
+		/// steps) - perf diagnostics for the benchmark line.</summary>
+		public static double LastTickCostMs { get; private set; }
+
+		private static readonly System.Diagnostics.Stopwatch _tickCostWatch = new System.Diagnostics.Stopwatch();
+
+		private static void TickInternal()
+		{
 			// Replenish the individual impostor view-switch budget (one per application tick).
-			FakeAgentImpostor.ResetImpostorViewBudget();
+			// Individual impostor updates: the tile args are material changes (no per-frame
+			// budget needed - the old pose-set rebuild budgets died with the pose meshes).
 			// Budgeted batch rebuilds + camera-drift re-yaws come first (they never early-return).
 			FakeImpostorBatch.Tick(FakeImpostorBatch.LastTickCameraOrigin);
 			// Keys served by a fallback decoder: keep asking the native loader for the real,
@@ -262,13 +378,14 @@ namespace Alliance.Common.Core.FakeArmy
 					break;
 				case Phase.Spawning:
 					// Let the model settle a few frames, then wait until its meshes/textures are
-					// actually loaded: captures taken too early showed missing heads/armor for
-					// the first poses (resources stream in over ~a dozen frames). The wait is
-					// capped so a resource check that never clears (e.g. an unpumped queue)
-					// cannot stall the whole capture; the warning marks such captures.
+					// loaded: captures taken too early bake missing heads/armor. The resource
+					// check is capped (MaxSettleFrames) and floored in wall-clock time
+					// (MinSettleWallMs) so streaming can never stall or be raced.
 					if (++_settleFrames < ModelSettleFrames) break;
 					bool resourcesReady = _model == null || FakeAgentHelper.AreVisualResourcesReady(_model);
-					if (_settleFrames < MaxSettleFrames && !resourcesReady) break;
+					if (!resourcesReady && _settleFrames < MaxSettleFrames) break;
+					long settleWallMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _waitingSinceTimestamp) * 1000 / System.Diagnostics.Stopwatch.Frequency;
+					if (settleWallMs < MinSettleWallMs) break;
 					if (!resourcesReady)
 						Log($"[FakeImpostorCache] '{_current?.Key}' resources still not ready after {_settleFrames} frames - capturing anyway.", LogLevel.Warning);
 					BeginRender();
@@ -336,7 +453,6 @@ namespace Alliance.Common.Core.FakeArmy
 				Texture texture = LoadKeyedTexture(key, alphaPath);
 				if (texture == null) return false;
 				_textures[key] = texture;
-				Log($"[FakeImpostorCache] '{key}' served from the persisted transparent PNG (no generation).", LogLevel.Warning);
 				return true;
 			}
 			catch (Exception ex)
@@ -408,7 +524,6 @@ namespace Alliance.Common.Core.FakeArmy
 			_inFlight.Remove(key);
 			FakeImpostorFiles.DeleteViewDumps(key);
 			AssignTexture(key, keyed);
-			Log($"[FakeImpostorCache] '{key}' transparent atlas composed ({ViewCount}-view x {FrameCount}-pose) - impostor active.", LogLevel.Warning);
 			return true;
 		}
 
@@ -419,12 +534,17 @@ namespace Alliance.Common.Core.FakeArmy
 		/// it the capture proceeds even if the check still reports unfinished resources, so an
 		/// unpumped queue can never stall generation forever.</summary>
 		private const int MaxSettleFrames = 90;
+		/// <summary>Wall-clock floor (ms) on the settle before the first dump: the resource
+		/// check can pass while texture streaming is still filling the model in.</summary>
+		private const int MinSettleWallMs = 2000;
 
 		/// <summary>Self-heal for a permanently failed dump: re-queue a fresh capture of the same
 		/// key (bounded per session). The waiting impostors keep their registration, so a new
 		/// capture replaces the raw texture live - the first-run invisible planes heal.</summary>
 		private static void TryRequeueGeneration(string key)
 		{
+			// Recapture runs the capture pipeline: bake sessions only.
+			if (!RuntimeGenerationEnabled) return;
 			if (_recaptureCounts.TryGetValue(key, out int count) && count >= MaxRecapturesPerKey) return;
 			_recaptureCounts[key] = count + 1;
 			if (!_requestByKey.TryGetValue(key, out Request request)) return;
@@ -444,10 +564,8 @@ namespace Alliance.Common.Core.FakeArmy
 			Texture fromPath = TryCreateEngineTextureFromPath(pngPath, FakeImpostorCache.TileWidth * FakeImpostorCache.ViewCount, FakeImpostorCache.TileHeight * FakeImpostorCache.FrameCount);
 			if (fromPath != null)
 			{
-				LogKeyedSource(pngPath, "CreateTextureFromPath");
 				return fromPath;
 			}
-			LogKeyedSource(pngPath, "not loaded yet (retry queued)");
 			ScheduleEngineLoadRetry(key, pngPath);
 			return null;
 		}
@@ -553,13 +671,6 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		private static void LogKeyedSource(string texturePath, string loader)
-		{
-			if (_keyedSourceLogged) return;
-			_keyedSourceLogged = true;
-			Log($"[FakeImpostorCache] keyed texture source: '{Path.GetFileName(texturePath)}' via {loader}.", LogLevel.Warning);
-		}
-
 		private static long _waitingSinceTimestamp;
 		private static bool _generationSummaryLogged;
 
@@ -599,15 +710,14 @@ namespace Alliance.Common.Core.FakeArmy
 				// second time.
 				FakeImpostorCaptureScene.EnsureCaptureScene();
 				if (FakeImpostorCaptureScene._camera == null) FakeImpostorCaptureScene._camera = Camera.CreateCamera();
-				EnsureTableau(FakeImpostorCaptureScene._scene);
-				MatrixFrame frame = new MatrixFrame(Mat3.Identity, FakeImpostorCaptureScene._captureAnchor);
-				// Face the impostor camera (camera on the +X side, same heading math as the fakes).
-				frame.rotation.ApplyEulerAngles(new Vec3(0f, 0f, -(float)Math.PI / 2f));
 
 				// The model is a Lod1 (simple skeleton) fake: synchronous mesh loads, no FaceGen /
 				// AgentVisuals budget dependency. Good enough quality for a distant billboard.
 				// Not registered: it is ticked by the tableau renders themselves, despawned right
 				// after the capture.
+				MatrixFrame frame = new MatrixFrame(Mat3.Identity, FakeImpostorCaptureScene._captureAnchor);
+				// Face the impostor camera (camera on the +X side, same heading math as the fakes).
+				frame.rotation.ApplyEulerAngles(new Vec3(0f, 0f, -(float)Math.PI / 2f));
 				_model = new FakeAgent(FakeImpostorCaptureScene._scene, frame, request.Character, request.CultureId, $"ImpostorModel_{request.Key}",
 					useFullAgentVisuals: false, equipmentSeed: request.EquipmentSeed, register: false, swapColors: request.SwapColors);
 				if (!_model.IsValid)
@@ -632,7 +742,10 @@ namespace Alliance.Common.Core.FakeArmy
 				_captureFrame = 0;
 				ApplyCapturePose(0);
 				_pendingFrameHeight = FakeImpostorCaptureScene.FrameCamera(_model, request);
-				Log($"[FakeImpostorCache] capturing '{request.Key}' ({ViewCount} views x {FrameCount} frames) in the capture scene (frame {_pendingFrameHeight:0.00} m, race scale {FakeImpostorCaptureScene.CaptureFrameScale(_model):0.00}).", LogLevel.Debug);
+				// EnsureTableau LAST: it binds this key's camera to the view, so the settle must
+				// run with the new camera already in place. LastCaptureRT is not switched here:
+				// a fresh render target is black until its first paint (OnRender switches it).
+				EnsureTableau(FakeImpostorCaptureScene._scene);
 				_phase = Phase.Spawning;
 				_renderFrames = 0;
 				_viewIndex = 0;
@@ -809,6 +922,10 @@ namespace Alliance.Common.Core.FakeArmy
 				_activeView.SetDeleteAfterRendering(false);
 				_activeView.SetContinuousRendering(true);
 				_renderFrames++;
+				// Switch the overlay preview to THIS render target only once it has painted:
+				// a fresh RT is uninitialized (black) - switching at creation showed a black
+				// placeholder for the first frames of every agent.
+				if (_renderFrames == 2) FakeImpostorCaptureScene.LastCaptureRT = sender;
 			}
 			catch { }
 		}
@@ -826,17 +943,16 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Mission teardown: the engine releases runtime textures at scene transitions
-		/// (billboards came back BLACK after re-entering a mission) and batch entities die with
-		/// their scene. Called while the scene is still alive: tears the batches down safely,
-		/// drops the session texture cache (the next mission reloads from the persisted PNGs)
-		/// and resets the pipeline. The offscreen capture scene itself lives on (tableau-scene-
-		/// lifetime: destroying it deadlocks the render thread).</summary>
+		/// <summary>Mission teardown: releases runtime textures (the engine drops them at scene
+		/// transitions anyway), tears batches down while the scene is alive and resets the
+		/// pipeline. The offscreen capture scene itself lives on (destroying it deadlocks the
+		/// render thread).</summary>
 		public static void OnMissionEnded()
 		{
 			try
 			{
 				FakeImpostorBatch.Clear();
+				FakeAgentImpostor.ClearImpostorMaterialCache();
 				_textures.Clear();
 				_inFlight.Clear();
 				_pending.Clear();
@@ -846,6 +962,7 @@ namespace Alliance.Common.Core.FakeArmy
 				_engineLoadRetries.Clear();
 				_waitingImpostors.Clear();
 				_pendingDumpedKeys.Clear();
+				_diskServeAttempted.Clear();
 				// Park before nulling: the capture FSM may sit in Spawning/WaitingRender when the
 				// mission ends - EnsureTableau/OnRender left the view in continuous rendering.
 				_phase = Phase.Idle;

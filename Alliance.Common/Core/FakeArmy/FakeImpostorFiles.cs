@@ -17,7 +17,7 @@ namespace Alliance.Common.Core.FakeArmy
 	/// </summary>
 	internal static class FakeImpostorFiles
 	{
-		private const string Version = "1";
+		private const string Version = "2";
 
 		private static readonly Dictionary<string, float> _frameHeightByKey = new Dictionary<string, float>(StringComparer.Ordinal);
 
@@ -77,7 +77,7 @@ namespace Alliance.Common.Core.FakeArmy
 				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
 					tilePaths.Add(ViewDumpPath(key, view, pose));
 			if (tilePaths.TrueForAll(IsCompletePng))
-				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.FrameCount);
+				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.FrameCount, FakeImpostorCache.SwapRedBlueCaptures);
 		}
 
 		internal static void SaveFrameHeight(string key, float height)

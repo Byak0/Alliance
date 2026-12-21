@@ -1,4 +1,5 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
 using TaleWorlds.Core;
 using TaleWorlds.Engine;
 using TaleWorlds.Library;
@@ -35,16 +36,30 @@ namespace Alliance.Common.Core.FakeArmy
 		internal static void OnBatchLost(FakeAgent fake)
 		{
 			fake._batched = false;
+			fake._hiddenByBatch = false;
 			if (fake._tier == FakeAgent.FakeAgentTier.Lod2Impostor && fake._impostorTextured && fake._visible)
 				fake._body?.SetVisibilityExcludeParents(true);
 		}
 
-		/// <summary>Called by the impostor batcher once a rebuilt mesh actually contains this
-		/// fake's quad: joins are budgeted, so hiding the own quad earlier made newly batched
-		/// impostors disappear for several frames.</summary>
+		private static int _movingJoinWarnings;
+		private static int _hideMovingWarnings;
+
+		/// <summary>Called by the batcher once a rebuilt mesh actually contains this fake's
+		/// quad (joins are budgeted - hiding earlier made newly batched impostors disappear).</summary>
 		internal static void OnBatchDisplayed(FakeAgent fake)
 		{
 			if (!fake._batched) return;
+			// A moving fake must never be hidden by the batch: its own quad is the only thing
+			// rendering it (batch quads are frozen at a static origin).
+			if (fake._moveDestination.HasValue)
+			{
+				if (++_hideMovingWarnings <= 10)
+					Log($"[FakeAgent] '{fake.Name}' batch display asked to hide a MOVING fake - keeping the own quad visible.", LogLevel.Warning);
+				return;
+			}
+			// Already hidden (previous publish) or logically invisible: skip the native call.
+			if (fake._hiddenByBatch || !fake._visible) return;
+			fake._hiddenByBatch = true;
 			fake._body?.SetVisibilityExcludeParents(false);
 		}
 
@@ -71,11 +86,17 @@ namespace Alliance.Common.Core.FakeArmy
 				else
 				{
 					MatrixFrame frame = fake._body.GetGlobalFrame();
+					// The impostor body is camera-facing (pivot), the batch needs the fake's
+					// heading for its per-member view selection: re-inject it.
+					frame.rotation = fake._frame.rotation * fake.FrameScale;
 					joined = FakeImpostorBatch.TryJoin(fake, fake.ImpostorTextureKey, texture, frame, fake._impostorQuadWidth, fake._impostorQuadHeight);
 					refusal = joined ? null : "TryJoin refused";
 				}
 			}
 			if (joined) fake._batched = true;
+			// Unreachable (the mover guard above); logged if a path ever reaches it.
+			if (joined && fake._moveDestination.HasValue && (++_movingJoinWarnings <= 10))
+				Log($"[FakeAgent] '{fake.Name}' JOINED ITS BATCH WHILE MOVING (destination set) - investigate the join path.", LogLevel.Warning);
 			// One-shot diagnostic on the first join attempt: a silently-refused join looks
 			// exactly like "batching does nothing" from the outside.
 			if (!_batchJoinDiagnosticLogged)
@@ -91,6 +112,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			if (!fake._batched) return;
 			fake._batched = false;
+			fake._hiddenByBatch = false;
 #if !SERVER
 			FakeImpostorBatch.Leave(fake);
 #endif
@@ -99,20 +121,6 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 #if !SERVER
-		/// <summary>Per-frame budget for individual impostor view rebuilds. A view rebuild now
-		/// replaces the whole pose set (idle + walk rows), so it is ~9 mesh builds; pose
-		/// animation itself is only a visibility toggle and does not consume the budget.
-		/// Deferred fakes simply retry on the next frame with their previous geometry.</summary>
-		private const int MaxViewRebuildsPerFrame = 24;
-		private static int _viewRebuildBudget = MaxViewRebuildsPerFrame;
-
-		/// <summary>Replenishes the per-frame view-switch budget (once per application tick,
-		/// from <see cref="FakeImpostorCache.Tick"/>).</summary>
-		internal static void ResetImpostorViewBudget()
-		{
-			_viewRebuildBudget = MaxViewRebuildsPerFrame;
-		}
-
 		// Impostor quad sizes in world units (authored at the tableau's 1:2 aspect): one standing
 		// human, one mounted (horse + rider). Scaled per key to the captured frame height.
 		// Internal: FakeImpostorFiles.GetFrameHeight uses them as its pre-capture fallback, so
@@ -122,12 +130,17 @@ namespace Alliance.Common.Core.FakeArmy
 		internal const float ImpostorMountedWidth = 1.4f;
 		internal const float ImpostorMountedHeight = 2.8f;
 
-		/// <summary>Builds the impostor quad material: a copy of the default material with a transparency setup.</summary>
-		internal static Material CreateImpostorMaterial()
+		/// <summary>Builds the impostor quad material (a transparency-configured default copy).
+		/// textureScalers enables the pbr texture-scaler branch for the INDIVIDUAL impostors
+		/// (tile selection via mesh args); the batch bakes absolute per-member UVs and must NOT
+		/// use it (unset args would collapse its UVs).</summary>
+		internal static Material CreateImpostorMaterial(bool textureScalers)
 		{
 			Material material = Material.GetDefaultMaterial().CreateCopy();
 			material.SetShader(Shader.GetFromResource("pbr_metallic"));
 			material.SetShaderFlags(4718736);
+			if (textureScalers)
+				material.AddMaterialShaderFlag("use_texture_scalers", true);
 			material.SetTexture(Material.MBTextureType.BumpMap, Texture.GetFromResource("default_normal"));
 			material.SetTexture(Material.MBTextureType.SpecularMap, Texture.GetFromResource("default_specular"));
 			material.SetAlphaTestValue(.1960784f);
@@ -136,46 +149,86 @@ namespace Alliance.Common.Core.FakeArmy
 			return material;
 		}
 
+		// Per-key SHARED material: tile selection lives in the per-mesh vector args.
+		private static readonly Dictionary<string, Material> _impostorMaterialByKey = new Dictionary<string, Material>(StringComparer.Ordinal);
+
+		private static Material GetImpostorMaterialForKey(string key)
+		{
+			if (!_impostorMaterialByKey.TryGetValue(key, out Material material) || material == null)
+			{
+				material = CreateImpostorMaterial(textureScalers: true);
+				_impostorMaterialByKey[key] = material;
+			}
+			return material;
+		}
+
+		/// <summary>Drops the per-key impostor materials (their textures die at scene
+		/// transitions - see FakeImpostorCache.OnMissionEnded).</summary>
+		internal static void ClearImpostorMaterialCache()
+		{
+			_impostorMaterialByKey.Clear();
+		}
+
 		/// <summary>Visibility mask for a rendered impostor slot: <c>Final</c> alone (0x1)
 		/// excludes the shadow-pass bits, so the shadow map would never receive the quads.
 		/// <c>DefaultStatic</c> (Final | ShadowStatic | ShadowDynamic) matches how normal static
 		/// level meshes are published.</summary>
 		internal static readonly VisibilityMaskFlags ImpostorShadowVisibilityMask = VisibilityMaskFlags.DefaultStatic;
 		// Lod2: a heading-locked textured quad standing in for the whole agent (rider + mount) -
-		// one entity + one textured mesh vs ~6 skinned meshes, the tier for distant agents and
-		// very large crowds. The texture is generated once per character by FakeImpostorCache
-		// (a one-off model fake rendered in the capture scene); until it arrives the quad
-		// stays invisible, and past the cache cap a cached texture is reused rather than
-		// showing nothing.
+		// the tier for distant agents and very large crowds. The texture is generated once per
+		// character by FakeImpostorCache; until it arrives the quad stays invisible, and past
+		// the cache cap a cached texture is reused rather than showing nothing.
 		internal static void GenerateVisualsForLod2(FakeAgent fake, AllianceData.CharacterDefinition character, int equipmentSeed, bool swapColors)
 		{
 			bool mounted = IsMountedRoster(fake, character, equipmentSeed);
+			string key = FakeImpostorCache.KeyOf(character, fake._cultureId, swapColors, mounted);
+			fake.ImpostorTextureKey = key;
+			// Register the walk clip duration even for disk-served atlases: moving impostors
+			// play the captured poses at the clip's real cadence.
+			FakeImpostorCache.SetWalkCycleSeconds(key, FakeAgentHelper.GetCaptureWalkCycleSeconds(fake));
+			fake._walkCycleSecondsCached = FakeImpostorCache.GetWalkCycleSeconds(key);
+			// Per-fake walk offset: keeps a crowd out of lockstep; deterministic per fake so it
+			// survives LOD switches.
+			fake._walkFrameOffsetCached = Math.Abs(fake.Name.GetHashCode()) % FakeImpostorCache.WalkFrameCount;
+			// Parked-body reuse: re-show the fake's own single-mesh quad (built for this exact
+			// key) instead of a full rebuild per demotion (~1 ms).
+			if (fake._parkedImpostorBody != null && fake._parkedImpostorBody.WeakEntity.IsValid)
+			{
+				// Migration: pre-args bodies carried one MetaMesh per pose - recreate.
+				if (fake._parkedImpostorBody.MultiMeshComponentCount > 1)
+				{
+					fake._parkedImpostorBody.Remove(0);
+					fake._parkedImpostorBody = null;
+				}
+			}
+			if (fake._parkedImpostorBody != null && fake._parkedImpostorBody.WeakEntity.IsValid)
+			{
+				fake._body = fake._parkedImpostorBody;
+				fake._parkedImpostorBody = null;
+				Texture cachedNow = FakeImpostorCache.GetCached(key);
+				if (cachedNow != null)
+				{
+					OnImpostorTextureReady(fake, cachedNow);
+					return;
+				}
+				// Texture gone (session cache reset): fall through to the fresh creation path.
+				fake._body.Remove(0);
+				fake._body = null;
+			}
 			fake._impostorBaseWidth = mounted ? ImpostorMountedWidth : ImpostorWidth;
 			fake._impostorBaseHeight = mounted ? ImpostorMountedHeight : ImpostorHeight;
 			fake._impostorQuadWidth = fake._impostorBaseWidth;
 			fake._impostorQuadHeight = fake._impostorBaseHeight;
-			fake._impostorFrame = FakeImpostorCache.IdleFrame;
-			fake._impostorPoseMeshes = null;
-			fake._impostorPoseView = -1;
 			fake._impostorMaterial = null;
-			string key = FakeImpostorCache.KeyOf(character, fake._cultureId, swapColors, mounted);
-			fake.ImpostorTextureKey = key;
-			// Register the walk clip duration even when the atlas comes from disk: moving
-			// impostors play the captured poses at the clip's real cadence. A fresh capture
-			// overwrites this with the measured duration of the captured clip.
-			FakeImpostorCache.SetWalkCycleSeconds(key, FakeAgentHelper.GetCaptureWalkCycleSeconds(fake));
 			fake._body = GameEntity.CreateEmpty(fake._scene, true, false, false);
 			FakeAgentVisuals.GetOrCreateRoot(fake._scene).AddChild(fake._body);
 			fake._body.Name = "FakeAgentImpostor";
 			fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake.FrameScale));
 			try
 			{
-				// A fresh textured quad per impostor: MeshBuilder builds it without touching the
-				// resource cache. Material: a copy of the working transparent gold-pile pbr
-				// resource (alpha test + GbufferAlphaBlend + TwoSided already configured); the
-				// keyed atlas is bound to DiffuseMap by OnImpostorTextureReady. The quad is
-				// heading-locked and redrawn per view.
-				Material material = CreateImpostorMaterial();
+				// One mesh for every view and pose: the tile selection is a per-mesh arg on the
+				// shared material; the atlas is bound to DiffuseMap by OnImpostorTextureReady.
+				Material material = GetImpostorMaterialForKey(key);
 				MetaMesh metaMesh = MetaMesh.CreateMetaMesh("FakeAgentImpostor_" + character.Id);
 				fake._impostorMaterial = material;
 				metaMesh.AddMesh(BuildImpostorQuad(material, fake._impostorBaseWidth, fake._impostorBaseHeight, 0, 0f, FakeImpostorCache.IdleFrame));
@@ -276,9 +329,7 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 		/// <summary>Applies the impostor texture to the quad and shows it (Lod2 only, called by
-		/// FakeImpostorCache when the texture is rendered, loaded from cache or persisted). The
-		/// material must be RE-ASSIGNED and the mesh invalidated - mutating it in place does not
-		/// push the change to the GPU.</summary>
+		/// FakeImpostorCache). The material is the per-key shared instance - no per-fake copies.</summary>
 		internal static void OnImpostorTextureReady(FakeAgent fake, Texture texture)
 		{
 			// A queued texture can land after a dynamic tier switch: never apply it to the
@@ -287,7 +338,8 @@ namespace Alliance.Common.Core.FakeArmy
 			if (fake._body == null || !fake._body.WeakEntity.IsValid || texture == null) return;
 			try
 			{
-				Material texturedMaterial = null;
+				Material material = GetImpostorMaterialForKey(fake.ImpostorTextureKey);
+				material.SetTexture(Material.MBTextureType.DiffuseMap, texture);
 				for (int i = 0; i < fake._body.MultiMeshComponentCount; i++)
 				{
 					MetaMesh metaMesh = fake._body.GetMetaMesh(i);
@@ -296,15 +348,12 @@ namespace Alliance.Common.Core.FakeArmy
 					{
 						Mesh subMesh = metaMesh.GetMeshAtIndex(j);
 						if (subMesh == null) continue;
-						Material material = subMesh.GetMaterial().CreateCopy();
-						material.SetTexture(Material.MBTextureType.DiffuseMap, texture);
 						subMesh.SetMaterial(material);
-						texturedMaterial = material;
 					}
 					metaMesh.ManualInvalidate();
 				}
-				// View switches rebuild the quad around this textured material.
-				if (texturedMaterial != null) fake._impostorMaterial = texturedMaterial;
+				// View/pose switches re-bind the args on this shared material's meshes.
+				fake._impostorMaterial = material;
 				fake._impostorTextured = true;
 				// Size the billboard to the texture's captured world height (auto-framed per
 				// character: helmets, back weapons, big races) - quads are authored 1:2.
@@ -313,7 +362,11 @@ namespace Alliance.Common.Core.FakeArmy
 				fake._impostorQuadWidth = frameHeight / 2f;
 				fake._impostorScale = frameHeight / fake._impostorBaseHeight;
 				// Re-apply the entity frame at the new scale (the billboard tick owns the yaw).
-				fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake.FrameScale), false);
+				fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake.FrameScale), true);
+				// Restore the visibility mask the parked body had masked off - without this the
+				// re-shown quad renders nothing.
+				fake._body.GetMetaMesh(0)?.SetVisibilityMask(ImpostorShadowVisibilityMask);
+				fake._hiddenByBatch = false;
 				fake._body.SetVisibilityExcludeParents(fake._visible);
 				// A texture UPDATE (raw capture replaced by the keyed one) on a batched fake:
 				// leave and re-join so the batch picks up the new texture and quad size.
@@ -333,116 +386,25 @@ namespace Alliance.Common.Core.FakeArmy
 		/// convention (FakeAgentHelper.ExtractYaw).</summary>
 		internal static float GetImpostorHeading(FakeAgent fake)
 		{
-			return FakeAgentHelper.ExtractYaw(fake._frame);
+			return fake.CachedHeadingYaw;
 		}
 
 		/// <summary>Picks the atlas view matching the fake's heading as seen from the camera
-		/// and, for moving fakes, the current walk pose. Only non-batched fakes need this (batch
-		/// quads bake their view during rebuilds and always sample the idle pose). Pose changes
-		/// are visibility toggles; only a VIEW change rebuilds the pose set, and that rebuild
-		/// shares the per-frame budget with every other individual impostor.</summary>
+		/// (and the walk pose for movers): only non-batched fakes, one native call per change.</summary>
 		internal static void RefreshImpostorView(FakeAgent fake, Vec3 cameraOrigin)
 		{
 			if (fake._batched || !fake._impostorTextured || fake._impostorMaterial == null) return;
 			if (fake._body == null || !fake._body.WeakEntity.IsValid) return;
 			int view = FakeImpostorCache.GetViewIndex(GetImpostorHeading(fake), fake._frame.origin, cameraOrigin);
-			int frame = fake._moveDestination.HasValue
-				? FakeImpostorCache.CurrentWalkFrame(fake.ImpostorTextureKey)
-				: FakeImpostorCache.IdleFrame;
-			if (view == fake._impostorPoseView && fake._impostorPoseMeshes != null)
-			{
-				if (frame != fake._impostorFrame) ShowImpostorPose(fake, frame);
-				return;
-			}
-			if (_viewRebuildBudget <= 0) return;
-			_viewRebuildBudget--;
-			try
-			{
-				if (RebuildImpostorPoseMeshes(fake, view)) ShowImpostorPose(fake, frame);
-			}
-			catch (Exception ex)
-			{
-				Log($"{fake}: switching the impostor view failed ({ex.Message}).", LogLevel.Debug);
-			}
+			int pose = fake._moveDestination.HasValue ? FakeImpostorCache.CurrentWalkFrameFor(fake) : FakeImpostorCache.IdleFrame;
+			if (view == fake._impostorArgsView && pose == fake._impostorArgsPose) return;
+			FakeImpostorCache.GetTileArgs(view, pose, out float x, out float y, out float z, out float w);
+			for (int i = 0; i < fake._body.MultiMeshComponentCount; i++)
+				fake._body.GetMetaMesh(i)?.SetVectorArgument2(x, y, z, w);
+			fake._impostorArgsView = view;
+			fake._impostorArgsPose = pose;
 		}
 
-		/// <summary>Builds one quad per atlas pose for the given view, each in its own MetaMesh
-		/// component (components are created once and reused across view rebuilds). Called on a
-		/// view change and the first time an individual fake is refreshed; pose animation
-		/// afterwards only toggles component visibility.</summary>
-		internal static bool RebuildImpostorPoseMeshes(FakeAgent fake, int view)
-		{
-			if (!EnsureImpostorPoseComponents(fake)) return false;
-			float viewYaw = -view * (float)(Math.PI / 2);
-			for (int frame = 0; frame < fake._impostorPoseMeshes.Length; frame++)
-			{
-				MetaMesh metaMesh = fake._impostorPoseMeshes[frame];
-				if (metaMesh == null || !metaMesh.IsValid) return false;
-				Mesh mesh = BuildImpostorQuad(fake._impostorMaterial, fake._impostorBaseWidth, fake._impostorBaseHeight, view, viewYaw, frame);
-				metaMesh.ClearMeshes();
-				metaMesh.AddMesh(mesh);
-				// Hidden until ShowImpostorPose picks the active one.
-				metaMesh.SetVisibilityMask(0);
-				// Push the new quad to the GPU immediately: the swap happens while the
-				// billboard is visible, so a deferred upload would blink it for one frame.
-				metaMesh.PreloadForRendering();
-			}
-			// Heading-locked quads change their local extents when they snap 90 deg; refresh
-			// the entity bounds so culling never clips the rotated quad.
-			fake._body.RecomputeBoundingBox();
-			fake._impostorPoseView = view;
-			// Every new quad starts hidden; ShowImpostorPose must make the active one visible.
-			fake._impostorFrame = -1;
-			return true;
-		}
-
-		/// <summary>Ensures the body entity carries one MetaMesh component per atlas pose.
-		/// Component 0 is the placeholder quad created with the impostor; the rest are added on
-		/// first use. The set is reused for every later view rebuild (never re-added).</summary>
-		internal static bool EnsureImpostorPoseComponents(FakeAgent fake)
-		{
-			int count = FakeImpostorCache.FrameCount;
-			if (fake._impostorPoseMeshes != null && fake._impostorPoseMeshes.Length == count) return true;
-			if (fake._body == null || !fake._body.WeakEntity.IsValid) return false;
-			MetaMesh[] poseMeshes = new MetaMesh[count];
-			for (int i = 0; i < count; i++)
-			{
-				MetaMesh metaMesh;
-				if (i < fake._body.MultiMeshComponentCount)
-				{
-					metaMesh = fake._body.GetMetaMesh(i);
-				}
-				else
-				{
-					metaMesh = MetaMesh.CreateMetaMesh("FakeAgentImpostorPose_" + i);
-					fake._body.AddMultiMesh(metaMesh);
-				}
-				if (metaMesh == null) return false;
-				poseMeshes[i] = metaMesh;
-			}
-			fake._impostorPoseMeshes = poseMeshes;
-			return true;
-		}
-
-		/// <summary>Shows exactly one pose component (all passes on the active one, none on the
-		/// previous one). Only two native visibility calls per pose step - cheap enough to run
-		/// for every moving impostor at animation rate.</summary>
-		internal static void ShowImpostorPose(FakeAgent fake, int frame)
-		{
-			MetaMesh[] poseMeshes = fake._impostorPoseMeshes;
-			if (poseMeshes == null || frame < 0 || frame >= poseMeshes.Length) return;
-			try
-			{
-				if (fake._impostorFrame >= 0 && fake._impostorFrame < poseMeshes.Length && fake._impostorFrame != frame)
-					poseMeshes[fake._impostorFrame].SetVisibilityMask(0);
-				poseMeshes[frame].SetVisibilityMask(ImpostorShadowVisibilityMask);
-				fake._impostorFrame = frame;
-			}
-			catch (Exception ex)
-			{
-				Log($"{fake}: switching the impostor pose failed ({ex.Message}).", LogLevel.Debug);
-			}
-		}
 #endif
 	}
 }

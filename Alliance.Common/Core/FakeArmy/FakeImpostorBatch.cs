@@ -1,4 +1,4 @@
-#if !SERVER
+﻿#if !SERVER
 using System;
 using System.Collections.Generic;
 using TaleWorlds.Engine;
@@ -41,7 +41,9 @@ namespace Alliance.Common.Core.FakeArmy
 			public string Key;
 			public Texture Texture;
 			public Scene Scene;
-			public List<Member> Members = new List<Member>();
+			/// <summary>Members keyed by fake: Leave is O(1) - a mass move (10k leaves in one
+			/// frame) must not pay a linear member scan per departure.</summary>
+			public Dictionary<FakeAgent, Member> Members = new Dictionary<FakeAgent, Member>();
 			public GameEntity Entity;
 			/// <summary>Cached material (impostor material copy + this key's texture). Created once and
 			/// reused across rebuilds: recreating it every rebuild re-uploaded the texture and
@@ -84,6 +86,8 @@ namespace Alliance.Common.Core.FakeArmy
 		public static Vec3? LastTickCameraOrigin;
 
 		private static readonly Dictionary<string, Batch> _batches = new Dictionary<string, Batch>(StringComparer.Ordinal);
+		/// <summary>Reused per-tick batch key buffer (a per-frame allocation was GC churn).</summary>
+		private static readonly List<string> _tickKeys = new List<string>();
 		private const int MaxRebuildsPerFrame = 2;
 		/// <summary>Priority budget for batches that lost a member (ghost removal). Kept
 		/// separate from the regular membership/camera budget so neither starves the other.</summary>
@@ -140,7 +144,7 @@ namespace Alliance.Common.Core.FakeArmy
 				batch.Material = null;
 				batch.Scene = fake.Scene;
 				batch.Dirty = true;
-				foreach (Member member in batch.Members)
+				foreach (Member member in batch.Members.Values)
 				{
 					member.Included = false;
 					FakeAgentImpostor.OnBatchLost(member.Fake);
@@ -152,7 +156,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			if (batch.Texture != texture) { LogRefusalOnce("texture mismatch within a batch"); return false; }
 			float heading = FakeAgentHelper.ExtractYaw(frame);
-			batch.Members.Add(new Member { Fake = fake, Origin = frame.origin, Heading = heading, Yaw = heading, Width = width, Height = height, Included = false });
+			batch.Members[fake] = new Member { Fake = fake, Origin = frame.origin, Heading = heading, Yaw = heading, Width = width, Height = height, Included = false };
 			batch.BoundsDirty = true;
 			batch.Dirty = true;
 			return true;
@@ -165,10 +169,8 @@ namespace Alliance.Common.Core.FakeArmy
 			if (fake == null || fake.ImpostorTextureKey == null) return;
 			if (_batches.TryGetValue(fake.ImpostorTextureKey, out Batch batch))
 			{
-				int index = batch.Members.FindIndex(m => ReferenceEquals(m.Fake, fake));
-				if (index >= 0)
+				if (batch.Members.Remove(fake))
 				{
-					batch.Members.RemoveAt(index);
 					batch.BoundsDirty = true;
 					batch.Dirty = true;
 					batch.Urgent = true;
@@ -213,18 +215,20 @@ namespace Alliance.Common.Core.FakeArmy
 		/// at a 10k crowd the old full scan cost ~10k native IsValid calls per frame.</summary>
 		private static void PruneDeadMembers(Batch batch)
 		{
-			bool removed = false;
-			for (int i = batch.Members.Count - 1; i >= 0; i--)
+			List<FakeAgent> dead = null;
+			foreach (KeyValuePair<FakeAgent, Member> entry in batch.Members)
 			{
-				if (batch.Members[i].Fake == null || !batch.Members[i].Fake.IsValid)
+				FakeAgent fake = entry.Key;
+				if (fake == null || !fake.IsValid)
 				{
-					if (batch.Members[i].Fake != null) FakeAgentImpostor.OnBatchLost(batch.Members[i].Fake);
-					batch.Members.RemoveAt(i);
-					removed = true;
+					(dead ??= new List<FakeAgent>()).Add(fake);
+					if (fake != null) FakeAgentImpostor.OnBatchLost(fake);
 					batch.Dirty = true;
 				}
 			}
-			if (removed) batch.BoundsDirty = true;
+			if (dead == null) return;
+			foreach (FakeAgent fake in dead) batch.Members.Remove(fake);
+			batch.BoundsDirty = true;
 		}
 
 		/// <summary>Budgeted rebuilds + camera-drift re-yaws. Driven by FakeImpostorCache.Tick.</summary>
@@ -233,11 +237,13 @@ namespace Alliance.Common.Core.FakeArmy
 			if (_batches.Count == 0) return;
 			int regularRebuilds = 0;
 			int urgentRebuilds = 0;
-			List<string> keys = new List<string>(_batches.Keys);
-			if (_pruneCursor >= keys.Count) _pruneCursor = 0;
-			if (keys.Count > 0 && _batches.TryGetValue(keys[_pruneCursor++], out Batch pruneBatch))
+			// Reused buffer: allocating the key list every frame was a per-frame GC churn.
+			_tickKeys.Clear();
+			_tickKeys.AddRange(_batches.Keys);
+			if (_pruneCursor >= _tickKeys.Count) _pruneCursor = 0;
+			if (_tickKeys.Count > 0 && _batches.TryGetValue(_tickKeys[_pruneCursor++], out Batch pruneBatch))
 				PruneDeadMembers(pruneBatch);
-			foreach (string key in keys)
+			foreach (string key in _tickKeys)
 			{
 				if (!_batches.TryGetValue(key, out Batch batch)) continue;
 				if (batch.Members.Count == 0) { DestroyBatch(batch); continue; }
@@ -303,7 +309,7 @@ namespace Alliance.Common.Core.FakeArmy
 				// Only members contained in the published mesh may hide their own quads; a
 				// member that joined after the last rebuild stays individual until the next
 				// rebuild includes it.
-				foreach (Member member in batch.Members)
+				foreach (Member member in batch.Members.Values)
 					if (member.Included) FakeAgentImpostor.OnBatchDisplayed(member.Fake);
 			}
 		}
@@ -345,7 +351,7 @@ namespace Alliance.Common.Core.FakeArmy
 				// shared recipe keeps batches and individual quads visually identical.
 				if (batch.Material == null)
 				{
-					Material material = FakeAgentImpostor.CreateImpostorMaterial();
+					Material material = FakeAgentImpostor.CreateImpostorMaterial(textureScalers: false);
 					material.SetTexture(Material.MBTextureType.DiffuseMap, batch.Texture);
 					batch.Material = material;
 				}
@@ -354,7 +360,7 @@ namespace Alliance.Common.Core.FakeArmy
 				// failure leaves the previous mesh visible instead of an empty batch.
 				MeshBuilder builder = new MeshBuilder();
 				Vec3? camera = batch.PendingCameraOrigin ?? batch.BakeCameraOrigin;
-				foreach (Member member in batch.Members)
+				foreach (Member member in batch.Members.Values)
 				{
 					// Heading-locked quads: each impostor's quad keeps the fake's heading and
 					// snaps 90 deg to the atlas view chosen for the current camera, so the quad
@@ -367,7 +373,11 @@ namespace Alliance.Common.Core.FakeArmy
 					{
 						view = FakeImpostorCache.GetViewIndex(member.Heading, member.Origin, camera.Value);
 					}
-					member.Yaw = member.Heading - view * (float)(Math.PI / 2);
+					// The per-view bake rotates by the sector angle (2pi / ViewCount = 45deg
+					// with 8 views) - matching the capture's rotation steps exactly, or the
+					// batch quads present their edge to the camera (2x over-rotation with the
+					// intermediate views).
+					member.Yaw = member.Heading - view * (2f * (float)Math.PI / FakeImpostorCache.ViewCount);
 					AddQuad(builder, member.Origin, member.Yaw, member.Width, member.Height, view);
 					member.Included = true;
 				}
@@ -430,7 +440,7 @@ namespace Alliance.Common.Core.FakeArmy
 			catch (Exception ex)
 			{
 				Log($"[FakeImpostorBatch] rebuild of '{batch.Key}' failed ({ex.Message}) - batch members fall back to their individual quads.", LogLevel.Error);
-				foreach (Member member in batch.Members) FakeAgentImpostor.OnBatchLost(member.Fake);
+				foreach (Member member in batch.Members.Values) FakeAgentImpostor.OnBatchLost(member.Fake);
 				DestroyBatch(batch);
 			}
 		}
@@ -469,7 +479,7 @@ namespace Alliance.Common.Core.FakeArmy
 			foreach (Batch batch in _batches.Values)
 			{
 				SafeRemove(batch.Entity);
-				foreach (Member member in batch.Members) FakeAgentImpostor.OnBatchLost(member.Fake);
+				foreach (Member member in batch.Members.Values) FakeAgentImpostor.OnBatchLost(member.Fake);
 			}
 			_batches.Clear();
 		}

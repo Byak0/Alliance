@@ -23,6 +23,11 @@ namespace Alliance.Common.Core.FakeArmy
 		/// captured by rotating the model around this yaw in 90° steps.</summary>
 		internal static float _captureFrontYaw;
 
+		internal static Texture LastCaptureRT;
+		/// <summary>Race scale of the model being captured (BodyScale) - lets the overlay
+		/// preview size agents by their race scale (big races render bigger in the preview).</summary>
+		internal static float LastModelRaceScale = 1f;
+
 		internal static void EnsureCaptureScene()
 		{
 			if (_scene != null) return;
@@ -47,10 +52,25 @@ namespace Alliance.Common.Core.FakeArmy
 				MatrixFrame frame = root.GetGlobalFrame();
 				float scale = CaptureFrameScale(model);
 				Mat3 rotation = Mat3.Identity;
-				rotation.ApplyEulerAngles(new Vec3(0f, 0f, _captureFrontYaw + view * (float)(Math.PI / 2)));
+				rotation.ApplyEulerAngles(new Vec3(0f, 0f, _captureFrontYaw + view * (2f * (float)Math.PI / FakeImpostorCache.ViewCount)));
 				if (scale > 0.0001f && Math.Abs(scale - 1f) > 0.0001f) rotation.ApplyScaleLocal(scale);
 				frame.rotation = rotation;
 				root.SetGlobalFrame(frame, true);
+				try
+				{
+					// Per-view bounds diagnostic: the mounted captures appeared to change SCALE
+					// between views in the live preview - this tells whether the MODEL actually
+					// changes bounds per view (animation/meshes) or the difference is downstream
+					// (camera/RT sampling).
+					root.ValidateBoundingBox();
+					root.RecomputeBoundingBox();
+					BoundingBox box = root.GetGlobalBoundingBox();
+					Log($"[FakeImpostorCache] capture view {view} bounds: min ({box.min.x:0.00}, {box.min.y:0.00}, {box.min.z:0.00}) max ({box.max.x:0.00}, {box.max.y:0.00}, {box.max.z:0.00}) [anchor {_captureAnchor.x:0.00}, {_captureAnchor.y:0.00}, {_captureAnchor.z:0.00}].", LogLevel.Debug);
+				}
+				catch (Exception ex)
+				{
+					Log($"[FakeImpostorCache] view {view} bounds diagnostic failed ({ex.Message}).", LogLevel.Debug);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -97,6 +117,7 @@ namespace Alliance.Common.Core.FakeArmy
 				// Anchor the frame bottom at the model ORIGIN (= ground contact): the AABB of
 				// mounts/big races dips below it (straps, hooves) and anchoring there sank them.
 				float height = max.z - _captureAnchor.z;
+				LastModelRaceScale = model.BodyScale;
 				modelBackX = min.x - _captureAnchor.x;
 				// The frame is centered on the capture anchor and every view rotates the model
 				// AROUND that anchor, so each side needs the largest RADIAL extent from the
@@ -166,7 +187,6 @@ namespace Alliance.Common.Core.FakeArmy
 				// Snap: only correct clean quarter/half-turn offsets - captures within ~35 deg of
 				// correct stay untouched.
 				bool snap = Math.Abs(errorDeg) > 55f && Math.Abs(errorDeg) < 125f;
-				Log($"[FakeImpostorCache] '{request.Key}' pose offset {errorDeg:0}°{(snap ? " - yaw corrected." : "")}", snap ? LogLevel.Warning : LogLevel.Debug);
 				if (!snap) return;
 				// New entity yaw = the camera-facing yaw StartNext applied (-PI/2) minus the pose
 				// offset, so entity yaw + pose offset = camera facing again. Re-apply the race

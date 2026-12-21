@@ -50,7 +50,30 @@ namespace Alliance.Common.Core.FakeArmy
 					if (worldHeight > maxWorldHeight) maxWorldHeight = worldHeight;
 				}
 				if (maxFill <= 0f) return;
-				Log($"[FakeImpostorCache] '{key}' silhouette {maxFill * 100f:0}% of the {frameHeight:0.00} m frame ({maxWorldHeight:0.00} m tall, race scale {raceScale:0.00}); views {viewWorldHeights[0]:0.00}/{viewWorldHeights[1]:0.00}/{viewWorldHeights[2]:0.00}/{viewWorldHeights[3]:0.00} m.", LogLevel.Debug);
+				// Tint diagnostic: average opaque color + share of blue-dominant pixels - the
+				// MP-lobby captures came out BLUE; these numbers pinpoint the tint per host.
+				// Note: on the MP client the dump channels are R/B-swapped and counter-swapped
+				// here (see ComposeAtlas) - this line logs the CORRECTED colors.
+				double rSum = 0, gSum = 0, bSum = 0;
+				int opaqueCount = 0, blueCount = 0;
+				for (int y = 0; y < height; y++)
+				{
+					int row = y * width * 4;
+					for (int x = 0; x < width; x++)
+					{
+						int p = row + x * 4;
+						if (pixels[p + 3] < 128) continue;
+						opaqueCount++;
+						rSum += pixels[p];
+						gSum += pixels[p + 1];
+						bSum += pixels[p + 2];
+						if (pixels[p + 2] > pixels[p] + 30 && pixels[p + 2] > pixels[p + 1] + 30) blueCount++;
+					}
+				}
+				string tint = opaqueCount > 0
+					? $"avg RGB ({rSum / opaqueCount:0}, {gSum / opaqueCount:0}, {bSum / opaqueCount:0}), blue-dominant {blueCount * 100f / opaqueCount:0}%"
+					: "no opaque pixels";
+				Log($"[FakeImpostorCache] '{key}' silhouette {maxFill * 100f:0}% of the {frameHeight:0.00} m frame ({maxWorldHeight:0.00} m tall, race scale {raceScale:0.00}); views {viewWorldHeights[0]:0.00}/{viewWorldHeights[1]:0.00}/{viewWorldHeights[2]:0.00}/{viewWorldHeights[3]:0.00} m; TINT {tint}.", LogLevel.Debug);
 				if (raceScale > 1.5f && maxWorldHeight < 0.5f * raceScale)
 				{
 					Log($"[FakeImpostorCache] '{key}' silhouette is only {maxWorldHeight:0.00} m tall for race scale {raceScale:0.00} - the capture model lost its entity scale (see ApplyCaptureView); the impostor will look human-sized.", LogLevel.Warning);
@@ -96,7 +119,7 @@ namespace Alliance.Common.Core.FakeArmy
 		/// is pasted at (view = i % viewCount, pose = i / viewCount), columns = views, rows =
 		/// poses - the grid the quad UVs sample. False when a tile is missing or the tiles do
 		/// not share one size.</summary>
-		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int frameCount)
+		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int frameCount, bool swapRedBlue = false)
 		{
 			try
 			{
@@ -105,6 +128,19 @@ namespace Alliance.Common.Core.FakeArmy
 				for (int i = 0; i < tilePaths.Count; i++)
 				{
 					tiles[i] = LoadPngPixels(tilePaths[i], out int width, out int height);
+					if (swapRedBlue)
+					{
+						// The MP client's tableau readback yields the channels R/B-swapped
+						// (verified: MP and kit captures of the same character differ by an
+						// exact R<->B swap) - counter it so the atlas matches the correct look.
+						byte[] tile = tiles[i];
+						for (int p = 0; p + 2 < tile.Length; p += 4)
+						{
+							(byte red, byte blue) = (tile[p], tile[p + 2]);
+							tile[p] = blue;
+							tile[p + 2] = red;
+						}
+					}
 					if (i == 0) { tileWidth = width; tileHeight = height; }
 					else if (width != tileWidth || height != tileHeight) return false;
 				}

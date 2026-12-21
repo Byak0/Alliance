@@ -150,7 +150,7 @@ namespace Alliance.Common.Extensions.Cinematics
 
 			if ((_player != null && _player.IsPlaying) || _waitingForFakesCompletion)
 			{
-				FakeAgent.TickAll(dt, MissionScreen?.CombatCamera?.Frame.origin);
+				FakeAgent.TickAll(dt, MissionScreen?.CombatCamera?.Frame.origin, MissionScreen?.CombatCamera?.Frame.rotation.f);
 			}
 		}
 

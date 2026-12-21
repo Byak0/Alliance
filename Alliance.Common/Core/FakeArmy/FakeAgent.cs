@@ -91,6 +91,9 @@ namespace Alliance.Common.Core.FakeArmy
 		internal bool _impostorTextured = true;
 		internal string ImpostorTextureKey { get; set; }
 		internal bool _batched;
+		/// <summary>The batch already hid this fake's own quad (skips redundant native
+		/// visibility calls at every batch publish).</summary>
+		internal bool _hiddenByBatch;
 		internal bool _allowBatching = true;
 		internal float _impostorQuadWidth;
 		internal float _impostorQuadHeight;
@@ -98,14 +101,81 @@ namespace Alliance.Common.Core.FakeArmy
 		internal float _impostorScale = 1f;
 		internal Material _impostorMaterial;
 		internal float _impostorBaseWidth;
-		internal int _impostorFrame = -1;
-		internal MetaMesh[] _impostorPoseMeshes;
-		internal int _impostorPoseView = -1;
+		/// <summary>The atlas tile args currently applied to the impostor's single mesh
+		/// (view and pose selection via the texture scalers) - updated only on change.</summary>
+		internal int _impostorArgsView = -1;
+		internal int _impostorArgsPose = -1;
+		/// <summary>Camera yaw the impostor body was last rotated to (camera-facing pivot,
+		/// updated only past a small threshold to spare native transform calls). Parking and
+		/// Lod1 swaps invalidate it: a stale yaw left re-shown quads edge-on (invisible).</summary>
+		internal float _impostorBodyYaw = 999f;
+		internal bool _impostorYawValid;
+		/// <summary>Pool key of the currently held Lod1 pooled visuals (null when not pooled).</summary>
+		internal string _pooledVisualsKey;
+		/// <summary>The fake's OWN impostor body, parked (masked off) while it is Lod1 and
+		/// simply re-shown at the next promotion - a full rebuild costs ~1 ms.</summary>
+		internal GameEntity _parkedImpostorBody;
+		/// <summary>Pivot re-aim cost accounting (perf diagnostics, read/reset by the
+		/// benchmark's perf window).</summary>
+		private static readonly System.Diagnostics.Stopwatch _pivotWatch = new System.Diagnostics.Stopwatch();
+		public static double PivotTotalMs { get; private set; }
+		public static void ResetPivotTotal() => PivotTotalMs = 0;
+		/// <summary>Walk cycle seconds and lockstep offset, cached at impostor generation.</summary>
+		internal float _walkCycleSecondsCached = 1f;
+		internal int _walkFrameOffsetCached;
+		/// <summary>Heading cache: movers keep their direction for a whole walk, so the atan2
+		/// runs once per direction change instead of once per impostor view refresh.</summary>
+		internal bool _headingCacheDirty = true;
+		internal float _cachedHeadingYaw;
+		internal float _lastMoveDirectionX = float.MinValue;
+		internal float _lastMoveDirectionY = float.MinValue;
+
+		/// <summary>The fake's movement heading in radians (cached). Same convention as
+		/// FakeAgentHelper.ExtractYaw: euler z of a +Y-facing rotation.</summary>
+		internal float CachedHeadingYaw
+		{
+			get
+			{
+				if (_headingCacheDirty)
+				{
+					Vec3 forward = _frame.rotation.f;
+					_cachedHeadingYaw = (float)Math.Atan2(-forward.x, forward.y);
+					_headingCacheDirty = false;
+				}
+				return _cachedHeadingYaw;
+			}
+		}
 
 		// ----- Public API (properties) -----
 		public bool IsValid => _body != null && _body.WeakEntity.IsValid && (_mountEntity == null || _mountEntity.WeakEntity.IsValid);
+		/// <summary>Visibility census (perf diagnostics): true when the fake HAS a body but the
+		/// engine considers it invisible - catches fakes that vanished without a replacement.</summary>
+		public bool IsVisuallyHidden => _body != null && _body.WeakEntity.IsValid && !_body.IsVisibleIncludeParents();
+		/// <summary>An individual impostor whose texture never arrived (the quad stays hidden
+		/// by design until textured) - the "demoted fake never replaced by a LOD2" state.</summary>
+		public bool IsImpostorTexturePending => _tier == FakeAgentTier.Lod2Impostor && !_batched
+			&& !_impostorTextured;
+		/// <summary>Visibility census: an impostor hidden while NOT batched (the batch draws
+		/// batched members, so their hidden body is by design - individual ones are not).</summary>
+		public bool IsImpostorHiddenWhileIndividual => _tier == FakeAgentTier.Lod2Impostor && !_batched
+			&& _body != null && _body.WeakEntity.IsValid && !_body.IsVisibleIncludeParents();
+		/// <summary>Position census (perf diagnostics): the visual entity lags its logical
+		/// frame by a large margin - the "fake left behind/duplicated" state.</summary>
+		public bool IsVisualPositionStale
+		{
+			get
+			{
+				GameEntity root = Root;
+				if (root == null || !root.WeakEntity.IsValid || _character == null) return false;
+				return (root.GlobalPosition - _frame.origin).Length > 1.5f;
+			}
+		}
 		/// <summary>True while the fake is walking toward a MoveTo destination.</summary>
 		public bool IsMoving => _moveDestination.HasValue;
+		/// <summary>Whether the fake is currently batched into a merged impostor mesh.</summary>
+		public bool IsBatched => _batched;
+		/// <summary>The fake's logical position.</summary>
+		public Vec3 Position => _frame.origin;
 		public string Name { get; }
 		/// <summary>Current visual fidelity level (see <see cref="FakeAgentTier"/>).</summary>
 		public FakeAgentTier Tier => _tier;
@@ -140,6 +210,9 @@ namespace Alliance.Common.Core.FakeArmy
 		internal const string HumanActionSet = "as_human_warrior";
 		// Fakes farther than this from the camera tick their clip loopers at a reduced rate
 		internal const float FarCameraDistance = 100f;
+		/// <summary>Walk-direction change threshold (rad): re-normalizing the re-advanced delta
+		/// wobbles by ulps even on a straight walk, so an exact compare never settled.</summary>
+		private const float DirectionChangeEpsilon = 0.001f;
 		// Neutral adult body type used by TaleWorlds' CharacterSpawner
 		internal const string DefaultBodyPropertiesString = "<BodyProperties version=\"4\" age=\"23.16\" weight=\"0.3333\" build=\"0\" key=\"00000C07000000010011111211151111000701000010000000111011000101000000500202111110000000000000000000000000000000000000000000A00000\" />";
 		// Budget for the Lod0 (full-visuals) tier.
@@ -278,14 +351,67 @@ namespace Alliance.Common.Core.FakeArmy
 		/// the visuals while keeping the logical state (world frame, visibility, movement).
 		/// Lod0 may still degrade to Lod1 (no Game / budget) - <see cref="Tier"/> reports the
 		/// effective tier afterwards.</summary>
+		// Tier switch cost accounting (perf diagnostics, read by the benchmark line).
+		private static readonly System.Diagnostics.Stopwatch _tierSwitchWatch = new System.Diagnostics.Stopwatch();
+		private static double _promoteMsAccum;
+		private static double _demoteMsAccum;
+		private static int _promoteCount;
+		private static int _demoteCount;
+		private static double _promoteDestroyMs, _promoteGenerateMs, _promoteClipsMs;
+		private static double _demoteDestroyMs, _demoteGenerateMs, _demoteClipsMs;
+
+		/// <summary>Average promotion (Lod2->Lod1) cost in ms over the last reporting window.</summary>
+		public static double AvgPromoteMs => _promoteCount > 0 ? _promoteMsAccum / _promoteCount : 0;
+		/// <summary>Average demotion (Lod1->Lod2) cost in ms over the last reporting window.</summary>
+		public static double AvgDemoteMs => _demoteCount > 0 ? _demoteMsAccum / _demoteCount : 0;
+		public static int PromoteCount => _promoteCount;
+		public static int DemoteCount => _demoteCount;
+
+		/// <summary>Average SetTier phase breakdown per direction: [destroy/generate/clips] ms,
+		/// to locate what a tier switch actually spends its milliseconds on.</summary>
+		public static string GetTierSwitchBreakdown()
+		{
+			double p = _promoteCount > 0 ? _promoteCount : 1;
+			double d = _demoteCount > 0 ? _demoteCount : 1;
+			return $"p[{_promoteDestroyMs / p:0.00}/{_promoteGenerateMs / p:0.00}/{_promoteClipsMs / p:0.00}] d[{_demoteDestroyMs / d:0.00}/{_demoteGenerateMs / d:0.00}/{_demoteClipsMs / d:0.00}]";
+		}
+
+		/// <summary>Clears the switch accounting (called by the benchmark's perf window).</summary>
+		public static void ResetTierSwitchStats()
+		{
+			_promoteMsAccum = 0;
+			_demoteMsAccum = 0;
+			_promoteCount = 0;
+			_demoteCount = 0;
+			_promoteDestroyMs = 0;
+			_promoteGenerateMs = 0;
+			_promoteClipsMs = 0;
+			_demoteDestroyMs = 0;
+			_demoteGenerateMs = 0;
+			_demoteClipsMs = 0;
+		}
+
+		public static string GetLod1PoolDiagnostics() => FakeAgentVisuals.GetLod1PoolDiagnostics();
+		public static void ResetLod1PoolDiagnostics() => FakeAgentVisuals.ResetLod1PoolDiagnostics();
+		public static string GetLod1CreateBreakdown()
+		{
+			double c = FakeAgentVisuals.Lod1CreateCount > 0 ? FakeAgentVisuals.Lod1CreateCount : 1;
+			return $"create[skeleton {FakeAgentVisuals.Lod1EntityMs / c:0.00} + dress {FakeAgentVisuals.Lod1DressMs / c:0.00} ms]";
+		}
+		public static void ResetLod1CreateBreakdown() => FakeAgentVisuals.ResetLod1CreateStats();
+
 		public void SetTier(FakeAgentTier tier)
 		{
 			if (tier == _tier || _character == null) return;
+			bool promote = tier == FakeAgentTier.Lod1SimpleSkeleton;
+			_tierSwitchWatch.Restart();
 			// Release per-tier registrations while the old entities are still valid.
 			FakeAgentImpostor.UnregisterImpostor(this);
 			FakeAgentImpostor.LeaveBatch(this);
 			if (_tier == FakeAgentTier.Lod0FullVisuals) ReleaseLod0Count();
 			DestroyVisuals();
+			double destroyMs = _tierSwitchWatch.Elapsed.TotalMilliseconds;
+			_tierSwitchWatch.Restart();
 			_tier = tier;
 			try
 			{
@@ -310,8 +436,11 @@ namespace Alliance.Common.Core.FakeArmy
 					_mountEntity = null;
 				}
 			}
+			double generateMs = _tierSwitchWatch.Elapsed.TotalMilliseconds;
+			_tierSwitchWatch.Restart();
 			PlayAgentIdle();
 			if (_moveDestination.HasValue) PlayMoveClips(_moveSpeed);
+			double clipsMs = _tierSwitchWatch.Elapsed.TotalMilliseconds;
 			// Lod2 applies visibility when its texture arrives (and batches static quads); the
 			// other tiers follow the logical visibility request immediately.
 			if (_tier != FakeAgentTier.Lod2Impostor)
@@ -319,12 +448,53 @@ namespace Alliance.Common.Core.FakeArmy
 				_body?.SetVisibilityExcludeParents(_visible);
 				_mountEntity?.SetVisibilityExcludeParents(_visible);
 			}
+			if (promote)
+			{
+				_promoteMsAccum += destroyMs + generateMs + clipsMs;
+				_promoteDestroyMs += destroyMs;
+				_promoteGenerateMs += generateMs;
+				_promoteClipsMs += clipsMs;
+				_promoteCount++;
+			}
+			else
+			{
+				_demoteMsAccum += destroyMs + generateMs + clipsMs;
+				_demoteDestroyMs += destroyMs;
+				_demoteGenerateMs += generateMs;
+				_demoteClipsMs += clipsMs;
+				_demoteCount++;
+			}
 		}
 
 		/// <summary>Removes the visual entities before a tier rebuild. Mirrors Despawn's
-		/// hierarchy rule: a seated rider is a child of the mount entity.</summary>
+		/// hierarchy rule: a seated rider is a child of the mount entity. Pooled Lod1 visuals
+		/// go back to the pool instead of being destroyed.</summary>
 		private void DestroyVisuals()
 		{
+			if (_pooledVisualsKey != null)
+			{
+				FakeAgentVisuals.ReturnPooledLod1(this);
+				_pooledVisualsKey = null;
+				_body = null;
+				_mountEntity = null;
+				return;
+			}
+			// Lod2 impostor bodies are fake-specific (pose meshes baked for this key): park IN
+			// PLACE with every mesh component masked off (draws nothing) - the native render
+			// registration is never broken and the next demotion re-shows the body.
+			if (_tier == FakeAgentTier.Lod2Impostor && _body != null && _body.WeakEntity.IsValid && ImpostorTextureKey != null)
+			{
+				_parkedImpostorBody = _body;
+				for (int i = 0; i < _body.MultiMeshComponentCount; i++)
+					_body.GetMetaMesh(i)?.SetVisibilityMask(0);
+				_impostorArgsView = -1;
+				_impostorArgsPose = -1;
+				// The re-shown body's rotation is meaningless until the pivot re-aims it.
+				_impostorYawValid = false;
+				_body = null;
+				_batched = false;
+				return;
+			}
 			bool bodyAlive = _body != null && _body.WeakEntity.IsValid;
 			bool mountAlive = _mountEntity != null && _mountEntity.WeakEntity.IsValid;
 			try
@@ -347,9 +517,11 @@ namespace Alliance.Common.Core.FakeArmy
 			_impostorScale = 1f;
 			_impostorMaterial = null;
 			_impostorBaseWidth = 0f;
-			_impostorFrame = -1;
-			_impostorPoseMeshes = null;
-			_impostorPoseView = -1;
+			_impostorArgsView = -1;
+			_impostorArgsPose = -1;
+			_impostorBodyYaw = 999f;
+			_impostorYawValid = false;
+			_pooledVisualsKey = null;
 			ImpostorTextureKey = null;
 		}
 
@@ -476,6 +648,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			_moveDestination = null;
 			_frame = frame;
+			_headingCacheDirty = true;
 			Root?.SetGlobalFrame(_seatedOnMount ? frame : FakeAgentHelper.ScaleFrame(frame, FrameScale));
 			// Instant reposition: re-merge at the new spot (the batch rebuilds under budget).
 			if (_batched)
@@ -520,6 +693,7 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				if (!visible) FakeAgentImpostor.LeaveBatch(this);
 				bool entityVisible = visible && !_batched && _impostorTextured;
+				if (entityVisible) _hiddenByBatch = false;
 				_body?.SetVisibilityExcludeParents(entityVisible);
 				if (visible) FakeAgentImpostor.TryBatchJoin(this);
 				return;
@@ -551,7 +725,7 @@ namespace Alliance.Common.Core.FakeArmy
 				_activeAgents.Remove(this);
 				return;
 			}
-			bool nearCamera = !cameraOrigin.HasValue || (cameraOrigin.Value - _frame.origin).Length < FarCameraDistance;
+			bool nearCamera = !cameraOrigin.HasValue || (cameraOrigin.Value - _frame.origin).LengthSquared < FarCameraDistance * FarCameraDistance;
 			_tickCounter++;
 			// Far fakes tick their clip loopers at a third rate; they receive the skipped dt
 			// in one lump so the loop restarts keep their real cadence.
@@ -603,15 +777,57 @@ namespace Alliance.Common.Core.FakeArmy
 								_frame.origin.z = groundHeight;
 						}
 					}
-					_frame.rotation = Mat3.Identity;
-					_frame.rotation.ApplyEulerAngles(new Vec3(0f, 0f, direction.AsVec2.RotationInRadians));
+					// A straight walk keeps its direction constant: rebuild the heading rotation
+					// (and the cached yaw) only when it actually changes.
+					if (Math.Abs(direction.x - _lastMoveDirectionX) > DirectionChangeEpsilon
+						|| Math.Abs(direction.y - _lastMoveDirectionY) > DirectionChangeEpsilon)
+					{
+						_lastMoveDirectionX = direction.x;
+						_lastMoveDirectionY = direction.y;
+						_frame.rotation = Mat3.Identity;
+						_frame.rotation.ApplyEulerAngles(new Vec3(0f, 0f, direction.AsVec2.RotationInRadians));
+						_headingCacheDirty = true;
+					}
 				}
 				moved = true;
 			}
 
 			// Idle fakes keep a constant frame - only touching the transform when it changes
-			// removes a native call per idle fake per frame.
+			// removes a native call per idle fake per frame. LOD2 impostors are the exception:
+			// in pivot mode their quad is camera-FACING, so the body yaw tracks the camera (a
+			// pivot is a free entity rotation); in the A/B OFF mode they stay heading-locked.
+#if !SERVER
+			bool cameraFacingImpostor = _tier == FakeAgentTier.Lod2Impostor && !_batched
+				&& !_seatedOnMount && cameraOrigin.HasValue;
+			if (cameraFacingImpostor)
+			{
+				Vec3 toCamera = cameraOrigin.Value - _frame.origin;
+				toCamera.z = 0f;
+				if (toCamera.LengthSquared > 0.0001f)
+				{
+					float cameraYaw = (float)Math.Atan2(-toCamera.x, toCamera.y);
+					float yawDelta = cameraYaw - _impostorBodyYaw;
+					yawDelta -= (float)Math.Round(yawDelta / (2 * Math.PI)) * 2f * (float)Math.PI;
+					// Re-aim immediately when the yaw validity is lost (parking, LOD swaps):
+					// a stale yaw left re-shown quads edge-on (invisible).
+					if (moved || !_impostorYawValid || Math.Abs(yawDelta) > 0.15f)
+					{
+						MatrixFrame impostorFrame = _frame;
+						impostorFrame.rotation = Mat3.Identity;
+						impostorFrame.rotation.ApplyEulerAngles(new Vec3(0f, 0f, cameraYaw));
+						impostorFrame.rotation = impostorFrame.rotation * FrameScale;
+						_pivotWatch.Restart();
+						Root?.SetGlobalFrame(impostorFrame, false);
+						PivotTotalMs += _pivotWatch.Elapsed.TotalMilliseconds;
+						_impostorBodyYaw = cameraYaw;
+						_impostorYawValid = true;
+					}
+				}
+			}
+			else if (moved) Root?.SetGlobalFrame(_seatedOnMount ? _frame : FakeAgentHelper.ScaleFrame(_frame, FrameScale), false);
+#else
 			if (moved) Root?.SetGlobalFrame(_seatedOnMount ? _frame : FakeAgentHelper.ScaleFrame(_frame, FrameScale), false);
+#endif
 
 #if !SERVER
 			// Multi-view impostor: pick the captured side (front/right/back/left) matching this
@@ -626,7 +842,7 @@ namespace Alliance.Common.Core.FakeArmy
 		/// the cinematic playback loop (ordinary missions and the benchmark drive their fakes
 		/// themselves). <paramref name="cameraOrigin"/> lets far-away fakes tick their clip
 		/// loopers at quarter rate.</summary>
-		public static void TickAll(float dt, Vec3? cameraOrigin = null)
+		public static void TickAll(float dt, Vec3? cameraOrigin = null, Vec3? cameraForward = null)
 		{
 #if !SERVER
 			// Publish the camera for the impostor batcher: batched fakes early-return in Tick,
@@ -643,7 +859,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			// Camera-distance tier selection (bounded, throttled). Fakes managed by their owner
 			// (benchmarks, cinematics) pass their own list instead.
-			FakeAgentTierManager.UpdateTiers(dt, cameraOrigin);
+			FakeAgentTierManager.UpdateTiers(dt, cameraOrigin, null, cameraForward);
 			// Rolling perf report (helps spot simulation cost regressions with big crowds)
 			_tickAccumulatedMs += _tickWatch.Elapsed.TotalMilliseconds;
 			_tickFrames++;
@@ -666,18 +882,28 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			// When seated, the mount is the hierarchy root - removing it takes the rider with it.
 			// Unseated (preview mounts standing beside) the two entities are separate siblings.
-			// Only remove valid entities.
+			// Only remove valid entities. Pooled Lod1 visuals go back to the pool instead.
 			FakeAgentImpostor.UnregisterImpostor(this);
 			FakeAgentImpostor.LeaveBatch(this);
-			bool bodyAlive = _body != null && _body.WeakEntity.IsValid;
-			bool mountAlive = _mountEntity != null && _mountEntity.WeakEntity.IsValid;
-			if (bodyAlive && (!_seatedOnMount || !mountAlive)) _body.Remove(0);
-			if (mountAlive) _mountEntity.Remove(0);
+			if (_parkedImpostorBody != null && _parkedImpostorBody.WeakEntity.IsValid) _parkedImpostorBody.Remove(0);
+			_parkedImpostorBody = null;
+			if (_pooledVisualsKey != null)
+			{
+				FakeAgentVisuals.ReturnPooledLod1(this);
+			}
+			else
+			{
+				bool bodyAlive = _body != null && _body.WeakEntity.IsValid;
+				bool mountAlive = _mountEntity != null && _mountEntity.WeakEntity.IsValid;
+				if (bodyAlive && (!_seatedOnMount || !mountAlive)) _body.Remove(0);
+				if (mountAlive) _mountEntity.Remove(0);
+			}
 			// Idempotent now: released even when both entities died externally (the owner of an
 			// unticked fake would otherwise leak the slot forever).
 			ReleaseLod0Count();
 			_body = null;
 			_mountEntity = null;
+			_pooledVisualsKey = null;
 			_moveDestination = null;
 			if (_registered) _activeAgents.Remove(this);
 		}
@@ -689,6 +915,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 #if !SERVER
 			FakeAgentVisuals.ClearCraftedWeaponCache();
+			FakeAgentVisuals.ClearLod1Pool();
 			// Mission teardown: batch entities must go while the scene is alive and the engine
 			// releases runtime textures at scene transitions (see FakeImpostorCache.OnMissionEnded).
 			FakeImpostorCache.OnMissionEnded();
