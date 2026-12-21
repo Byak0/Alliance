@@ -68,6 +68,7 @@ namespace Alliance.Common.Patch
 			patchSuccess &= Patch_AgentStatCalculateModel.Patch();
 #if !SERVER
 			patchSuccess &= Patch_KeyBinder.Patch();
+			patchSuccess &= Patch_ViewCreatorManager.Patch();
 #if DEBUG
 			//patchSuccess &= Patch_WidgetExtensions.Patch();
 #endif

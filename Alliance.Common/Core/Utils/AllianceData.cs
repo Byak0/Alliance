@@ -351,6 +351,24 @@ namespace Alliance.Common.Core.Utils
 			InitMPClassDivisions();
 		}
 
+		/// <summary>Re-runs the character catalog loads (NPCCharacters + MPCharacters merges).
+		/// The first load can happen at the initial menu, where the merged XML is a subset of
+		/// what a loaded game provides (module-dependent); call this once the game is loaded
+		/// (e.g. the impostor bake mission) so content characters from every active module
+		/// resolve.</summary>
+		public void ReloadCharacters()
+		{
+			lock (_loadLock)
+			{
+				foreach (string typeId in CharacterTypeIds) LoadCharacters(typeId);
+				// LoadCharacters rebuilds every definition and drops the applied ClassTypes -
+				// re-apply the MPClassDivisions mapping.
+				LoadMPClassDivisions();
+				RebuildCultureIndex();
+			}
+			Log($"[AllianceData] Characters reloaded: {_characters.Count} known.", LogLevel.Debug);
+		}
+
 		private void LoadAll()
 		{
 			lock (_loadLock)

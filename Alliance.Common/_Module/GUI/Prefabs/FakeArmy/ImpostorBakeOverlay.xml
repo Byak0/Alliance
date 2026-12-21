@@ -1,0 +1,43 @@
+<Prefab>
+	<Window>
+		<!-- Display "native" loading screen with some progress feedback -->
+		<Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" HorizontalAlignment="Center" VerticalAlignment="Center" Sprite="BlankWhiteSquare_9" Color="#000000FF" IsVisible="@Visible">
+			<Children>
+				<LoadingWindowWidget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="1920" SuggestedHeight="1080" ImageName="@LoadingImageName" HorizontalAlignment="Center" VerticalAlignment="Center" IsActive="@Enabled" DoNotUseCustomScale="true">
+					<Children>
+						<!--This Img Also Should Be Visible Only In MP-->
+						<Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Sprite="watercolour_frame" IsVisible="@IsMultiplayer" DoNotUseCustomScale="true"/>
+
+						<Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="346" Sprite="loadingBar_9" VerticalAlignment="Bottom" DoNotUseCustomScale="true"/>
+
+						<!--This Img Also Should Be Visible Only In MP-->
+						<Widget WidthSizePolicy="Fixed" HeightSizePolicy="Fixed" SuggestedWidth="912" SuggestedHeight="1080" Sprite="text_bg_watercolour" HorizontalAlignment="Left" VerticalAlignment="Bottom" IsVisible="@IsMultiplayer" DoNotUseCustomScale="true"/>
+
+					<!-- Impostor baking progress -->
+					<Widget WidthSizePolicy="Fixed" SuggestedWidth="480" HeightSizePolicy="Fixed" SuggestedHeight="800" HorizontalAlignment="Right" VerticalAlignment="Bottom" MarginRight="40" MarginBottom="40">
+						<Children>
+							<ListPanel WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" StackLayout.LayoutMethod="VerticalBottomToTop">
+								<Children>
+									<!--Progress count-->
+									<TextWidget WidthSizePolicy="CoverChildren" HeightSizePolicy="CoverChildren" HorizontalAlignment="Center" Brush="MPLobby.Loading.Paragraph.Text" Text="@ProgressText"/>
+									<!--Progress bar: dark track + accent fill-->
+									<Widget WidthSizePolicy="StretchToParent" HeightSizePolicy="Fixed" SuggestedHeight="14" MarginBottom="8" ClipChildren="false">
+										<Children>
+											<BrushWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="StretchToParent" Brush="WhiteSquareBrush" Brush.Color="#2B2B2BFF" />
+											<BrushWidget WidthSizePolicy="Fixed" SuggestedWidth="@ProgressWidth" HeightSizePolicy="StretchToParent" HorizontalAlignment="Left" Brush="WhiteSquareBrush" Brush.Color="#C9A227FF" />
+										</Children>										
+									</Widget>
+									<!--Status: Cooking <agent>-->
+									<TextWidget WidthSizePolicy="StretchToParent" HeightSizePolicy="CoverChildren" HorizontalAlignment="Left" Brush="MPLobby.Loading.Paragraph.Text" Text="@GameModeText" MarginBottom="6"/>
+									<!--Live agent preview (capture render target) - sized by the agent's real world height (mounted/big races render bigger)-->
+									<TextureWidget WidthSizePolicy="Fixed" SuggestedWidth="@PreviewWidth" HeightSizePolicy="Fixed" SuggestedHeight="@PreviewHeight" HorizontalAlignment="Right" IsVisible="@CapturePreviewVisible" TextureProviderName="ImpostorBakeTextureProvider" MarginBottom="-24" />
+								</Children>
+							</ListPanel>
+						</Children>
+					</Widget>
+					</Children>
+				</LoadingWindowWidget>
+			</Children>
+		</Widget>
+	</Window>
+</Prefab>

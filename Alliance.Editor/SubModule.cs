@@ -1,6 +1,7 @@
 using Alliance.Common.Core.KeyBinder;
 using Alliance.Common.Core.Utils;
 using Alliance.Common.Core.FakeArmy;
+using Alliance.Common.Core.FakeArmy.Bake;
 using Alliance.Common.Extensions.AdvancedCombat.Behaviors;
 using Alliance.Common.GameModes.Story;
 using Alliance.Common.GameModes.Story.Actions;
@@ -33,6 +34,9 @@ namespace Alliance.Editor
 		protected override void OnSubModuleLoad()
 		{
 			Common.SubModule.CurrentModuleName = ModuleId;
+			// Editor hosts never auto-bake impostors (the manual "Bake Impostors" entry is the
+			// only kit path here - an automatic run spams asserts over the editor).
+			ImpostorBakeTrigger.MarkEditorHost();
 
 			// Register and initialize Key Binder
 			List<Assembly> assemblies = new List<Assembly>
@@ -72,6 +76,20 @@ namespace Alliance.Editor
 				null,
 				null));
 
+			// "Bake Impostors" main-menu entry: manual run of the impostor bake mission (the
+			// auto trigger lives in OnApplicationTick via ImpostorBakeTrigger.Tick).
+			TaleWorlds.MountAndBlade.Module.CurrentModule.AddInitialStateOption(new InitialStateOption(
+				"AllianceBakeImpostors",
+				new TextObject("{=xR8kQvde}Bake Impostors"),
+				5002,
+				delegate
+				{
+					ImpostorBakeTrigger.StartManual();
+				},
+				() => (false, null),
+				null,
+				null));
+
 			Log("Alliance.Editor initialized", LogLevel.Debug);
 		}
 
@@ -90,6 +108,9 @@ namespace Alliance.Editor
 			EditorToolsManager.EditorTools.Tick(dt);
 			// Impostor texture generation (streamed, one impostor at a time)
 			FakeImpostorCache.Tick();
+			// Auto impostor bake: when the editor menu is reached with missing atlases, the
+			// bake mission starts (loading-screen style) and returns to the menu when done.
+			ImpostorBakeTrigger.Tick(dt);
 			if (Input.IsKeyDown(InputKey.LeftControl) && Input.IsKeyPressed(InputKey.P))
 			{
 				OpenScenarioEditor();

@@ -100,6 +100,9 @@ namespace Alliance.Client
 			base.OnApplicationTick(dt);
 			// Impostor texture generation (streamed, one impostor at a time)
 			FakeImpostorCache.Tick();
+			// Auto impostor bake: when the menu is reached with missing atlases, the bake
+			// mission starts (loading-screen style) and returns to the menu when done.
+			ImpostorBakeTrigger.Tick(dt);
 		}
 	}
 }
