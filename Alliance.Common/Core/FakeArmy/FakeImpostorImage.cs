@@ -6,36 +6,31 @@ using static Alliance.Common.Utilities.Logger;
 #if !SERVER
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Pure managed pixel processing for the impostor captures: PNG decode/encode with
-	/// System.Drawing and atlas composition. No engine calls - the engine never sees the raw
-	/// pixels (render-target readback access-violates; the pixels go through disk instead).
-	/// </summary>
+	/// <summary>Managed pixel processing for the captures: PNG decode/encode with System.Drawing and atlas composition. 
+	/// No engine calls - render-target readback access-violates, so pixels go through disk.</summary>
 	internal static class FakeImpostorImage
 	{
-		/// <summary>Verifies that the captured silhouette fills the frame it was sized for: a
-		/// model that lost its race scale renders skeleton-native size inside a frame sized for
-		/// its scaled bounds (a human-sized figure at the bottom of a giant quad). Warns when a
-		/// scaled race's silhouette is implausibly short.</summary>
+		/// <summary>Warns when a scaled race's captured silhouette is implausibly short (model lost its entity scale).</summary>
 		internal static void LogSilhouetteFill(string key, byte[] pixels, int width, int height, float frameHeight, float raceScale)
 		{
 			try
 			{
 				if (frameHeight <= 0.2f) return;
-				int viewWidth = width / FakeImpostorCache.ViewCount;
-				int viewHeight = height / FakeImpostorCache.FrameCount;
+				int tileWidth = FakeImpostorCache.TileWidth;
+				int tileHeight = FakeImpostorCache.TileHeight;
 				float maxFill = 0f;
 				float maxWorldHeight = 0f;
 				float[] viewWorldHeights = new float[FakeImpostorCache.ViewCount];
 				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
 				{
-					// Only the idle row is measured: every pose shares the same framing.
-					int left = view * viewWidth;
-					int minY = viewHeight, maxY = -1;
-					for (int y = 0; y < viewHeight; y++)
+					// Measure the idle column (left strip, one tile per view stacked) - walk poses share the framing.
+					int left = 0;
+					int top = view * tileHeight;
+					int minY = tileHeight, maxY = -1;
+					for (int y = 0; y < tileHeight; y++)
 					{
-						int row = (y * width + left) * 4;
-						for (int x = 0; x < viewWidth; x++)
+						int row = ((top + y) * width + left) * 4;
+						for (int x = 0; x < tileWidth; x++)
 						{
 							if (pixels[row + x * 4 + 3] < 128) continue;
 							if (y < minY) minY = y;
@@ -43,17 +38,13 @@ namespace Alliance.Common.Core.FakeArmy
 						}
 					}
 					if (maxY < 0) continue;
-					float fill = (maxY - minY + 1) / (float)viewHeight;
+					float fill = (maxY - minY + 1) / (float)tileHeight;
 					float worldHeight = fill * frameHeight;
 					viewWorldHeights[view] = worldHeight;
 					if (fill > maxFill) maxFill = fill;
 					if (worldHeight > maxWorldHeight) maxWorldHeight = worldHeight;
 				}
 				if (maxFill <= 0f) return;
-				// Tint diagnostic: average opaque color + share of blue-dominant pixels - the
-				// MP-lobby captures came out BLUE; these numbers pinpoint the tint per host.
-				// Note: on the MP client the dump channels are R/B-swapped and counter-swapped
-				// here (see ComposeAtlas) - this line logs the CORRECTED colors.
 				double rSum = 0, gSum = 0, bSum = 0;
 				int opaqueCount = 0, blueCount = 0;
 				for (int y = 0; y < height; y++)
@@ -115,24 +106,19 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Composes the view x pose atlas from the per-tile PNGs: tile i of the list
-		/// is pasted at (view = i % viewCount, pose = i / viewCount), columns = views, rows =
-		/// poses - the grid the quad UVs sample. False when a tile is missing or the tiles do
-		/// not share one size.</summary>
-		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int frameCount, bool swapRedBlue = false)
+		/// <summary>Composes the impostor atlas from the per-tile PNGs (tile i = view i % viewCount, pose i / viewCount); 
+		/// false when a tile is missing or the tiles do not share one size.</summary>
+		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int walkFrameCount, int tileWidth, int tileHeight, bool swapRedBlue = false)
 		{
 			try
 			{
 				byte[][] tiles = new byte[tilePaths.Count][];
-				int tileWidth = 0, tileHeight = 0;
 				for (int i = 0; i < tilePaths.Count; i++)
 				{
 					tiles[i] = LoadPngPixels(tilePaths[i], out int width, out int height);
 					if (swapRedBlue)
 					{
-						// The MP client's tableau readback yields the channels R/B-swapped
-						// (verified: MP and kit captures of the same character differ by an
-						// exact R<->B swap) - counter it so the atlas matches the correct look.
+						// The MP client's tableau readback yields R/B-swapped channels - counter it here.
 						byte[] tile = tiles[i];
 						for (int p = 0; p + 2 < tile.Length; p += 4)
 						{
@@ -141,21 +127,24 @@ namespace Alliance.Common.Core.FakeArmy
 							tile[p + 2] = red;
 						}
 					}
-					if (i == 0) { tileWidth = width; tileHeight = height; }
-					else if (width != tileWidth || height != tileHeight) return false;
+					if (width != tileWidth || height != tileHeight) return false;
 				}
 				int rowBytes = tileWidth * 4;
-				int atlasWidth = tileWidth * viewCount;
-				int atlasHeight = tileHeight * frameCount;
+				int atlasWidth = tileWidth * (viewCount + 1);
+				// Exactly walkFrameCount rows so the movers' args Y offset wraps natively over the walk cycle.
+				int atlasHeight = tileHeight * walkFrameCount;
 				byte[] atlas = new byte[atlasWidth * atlasHeight * 4];
 				for (int i = 0; i < tiles.Length; i++)
 				{
 					int view = i % viewCount;
 					int pose = i / viewCount;
+					// Walk phases fill the grid columns (right of the idle strip); the idle capture stacks into the left column.
+					int destinationX = pose < walkFrameCount ? (1 + view) * tileWidth : 0;
+					int destinationY = pose < walkFrameCount ? pose * tileHeight : view * tileHeight;
 					for (int y = 0; y < tileHeight; y++)
 					{
 						int source = y * rowBytes;
-						int destination = ((pose * tileHeight + y) * atlasWidth + view * tileWidth) * 4;
+						int destination = ((destinationY + y) * atlasWidth + destinationX) * 4;
 						Array.Copy(tiles[i], source, atlas, destination, rowBytes);
 					}
 				}
@@ -164,7 +153,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			catch (Exception ex)
 			{
-				Log($"[FakeImpostorCache] composing the {viewCount}-view x {frameCount}-pose atlas failed ({ex.Message}).", LogLevel.Debug);
+				Log($"[FakeImpostorCache] composing the {viewCount}-view x {walkFrameCount}-pose atlas failed ({ex.Message}).", LogLevel.Debug);
 				return false;
 			}
 		}

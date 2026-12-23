@@ -2,10 +2,7 @@ using System.Collections.Generic;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Tracks fake agents owned by persistent staged-extras groups, keyed by group.
-	/// Cleared on scenario (re)start / mission end.
-	/// </summary>
+	/// <summary>Tracks fake agents owned by persistent staged-extras groups, keyed by group; cleared on scenario (re)start / mission end.</summary>
 	public static class FakeAgentStore
 	{
 		private static readonly Dictionary<string, List<FakeAgent>> _byKey = new Dictionary<string, List<FakeAgent>>();

@@ -7,15 +7,8 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Auto-starts the impostor bake mission from a menu state once
-	/// <see cref="FakeImpostorPreflight"/> reports missing atlases. The bake only ever runs in
-	/// a menu - the enforced prebake, the client never bakes during gameplay. Per host:
-	/// - kit/SP client (InitialState): game-manager path (no Game exists yet); needs the
-	///   CustomBattle module in the module set (the kit path builds on CustomGame).
-	/// - editor: never auto-bakes (manual "Bake Impostors" entry only).
-	/// - MP client (LobbyState): the mission opens inside the already-running MP game.
-	/// </summary>
+	/// <summary>Auto-starts the impostor bake mission from a menu state once FakeImpostorPreflight reports missing atlases; 
+	/// the bake only ever runs in a menu state (kit/SP InitialState, MP LobbyState; the editor never auto-bakes).</summary>
 	public static class ImpostorBakeTrigger
 	{
 		private const int MaxAutoAttempts = 2;
@@ -28,18 +21,14 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Editor hosts never auto-bake; the Editor SubModule sets this at load.</summary>
 		public static bool IsEditorHost;
 
-		/// <summary>True while the bake mission owns the application (trigger stays silent).</summary>
 		public static bool BakeRunning { get; private set; }
 
-		/// <summary>Menu-arrival check. Cheap after the first evaluation.</summary>
 		public static void Tick(float dt)
 		{
 			if (_checked || BakeRunning) return;
 			try
 			{
-				// MP clients launch straight into LobbyState (the login screen cannot be
-				// hijacked: the MP game boots behind it and pushes its lobby right after any
-				// takeover, NRE-ing MPLobbyVM while the platform is not signed in - tested).
+				// MP clients launch straight into LobbyState - hijacking the login screen NREs MPLobbyVM.
 				bool isLobby = GameStateManager.Current?.ActiveState is LobbyState;
 				if (!isLobby && GameStateManager.Current?.ActiveState is not InitialState)
 				{
@@ -56,10 +45,7 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"[ImpostorBake] {FakeImpostorPreflight.MissingCount} impostor atlas(es) missing - launching the bake mission.", LogLevel.Warning);
 				if (isLobby)
 				{
-					// A Game already exists here: native MP missions open through plain
-					// MissionState.OpenNew - MBGameManager.StartNewGame over the live MP game
-					// freezes the client (tested). The mission occupies the screen, so the
-					// player cannot join a server until the bake is done.
+					// A Game already exists here - open via MissionState.OpenNew (StartNewGame over the live MP game freezes the client).
 					Bake.ImpostorBakeController.MarkMultiplayerSession();
 					FakeImpostorCache.SwapRedBlueCaptures = true;
 					BakeRunning = true;
@@ -76,16 +62,13 @@ namespace Alliance.Common.Core.FakeArmy
 				}
 				// InitialState.
 				if (IsEditorHost) return;
-				// The kit path builds on CustomGame (CustomBattle module assembly): if that
-				// module is not in the host's module set, its assembly was never loaded and
-				// the game manager would die with a JIT type-load inside the loading flow.
+				// The kit path builds on CustomGame - without the loaded CustomBattle assembly the game manager dies with a JIT type-load.
 				if (!IsCustomBattleAssemblyLoaded())
 				{
 					Log("[ImpostorBake] the CustomBattle module is not in this host's module set - the kit bake path needs it (CustomGame). Skipping the auto-bake.", LogLevel.Warning);
 					return;
 				}
-				// Auto attempts are bounded so a failing bake cannot loop the host back into
-				// the mission forever.
+				// Auto attempts are bounded so a failing bake cannot loop the host back into the mission forever.
 				if (_attempts >= MaxAutoAttempts) return;
 				_attempts++;
 				Launch();
@@ -114,14 +97,12 @@ namespace Alliance.Common.Core.FakeArmy
 		public static void NotifyBakeEnded()
 		{
 			BakeRunning = false;
-			// Re-arm the kit auto trigger: a timed-out bake can retry once at the next menu
-			// (the MP lobby bake consumes no attempts and never re-arms).
+			// Re-arm the kit auto trigger: a timed-out bake can retry once at the next menu (MP bakes consume no attempts).
 			if (_attempts > 0 && _attempts < MaxAutoAttempts) _checked = false;
 		}
 
-		/// <summary>True when the CustomBattle module assembly is already loaded (the game loads
-		/// module assemblies of the launcher's selected modules only). Deliberately NOT a
-		/// Type.GetType probe: that could force a load that dies later in the loading flow.</summary>
+		/// <summary>True when the CustomBattle module assembly is already loaded; 
+		/// deliberately not a Type.GetType probe, which could force a load.</summary>
 		private static bool IsCustomBattleAssemblyLoaded()
 		{
 			try

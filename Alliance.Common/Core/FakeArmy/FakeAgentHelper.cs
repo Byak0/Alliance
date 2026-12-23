@@ -29,8 +29,7 @@ namespace Alliance.Common.Core.FakeArmy
 			return clips;
 		}
 
-		// Native paces of the monster_usage movement data: 1 = stand, 2 = walk, 3 = trot,
-		// 4 = canter, 5 = gallop. The fake's run speed (2x walk) matches a trot.
+		// Monster_usage movement paces: 1 = stand, 2 = walk, 3 = trot, 4 = canter, 5 = gallop.
 		private const int UsagePaceStand = 1;
 		private const int UsagePaceWalk = 2;
 		private const int UsagePaceTrot = 3;
@@ -71,7 +70,6 @@ namespace Alliance.Common.Core.FakeArmy
 			return mask;
 		}
 
-
 		public static (AllianceData.ItemDefinition MainHand, AllianceData.ItemDefinition OffHand) ElectDrawnWeapons(Dictionary<int, AllianceData.ItemDefinition> roster)
 		{
 			AllianceData.ItemDefinition mainHand = null;
@@ -89,8 +87,6 @@ namespace Alliance.Common.Core.FakeArmy
 			return (mainHand, offHand);
 		}
 
-
-		// Get the first free compatible holster from the list
 		public static AllianceData.HolsterDefinition ResolveHolster(AllianceData.ItemDefinition item, HashSet<string> usedHolsters)
 		{
 			foreach (string holsterId in item.Holsters)
@@ -112,8 +108,7 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 		private static readonly Dictionary<string, MatrixFrame> _holsterRigCorrectionCache = new Dictionary<string, MatrixFrame>(StringComparer.OrdinalIgnoreCase);
-		
-		/// <summary>Returns the matrix frame for the given holster.</summary>
+
 		public static MatrixFrame HolsterRigCorrection(AllianceData.HolsterDefinition holster)
 		{
 			if (holster == null || string.IsNullOrEmpty(holster.Group) || string.IsNullOrEmpty(holster.Skeleton)) return MatrixFrame.Identity;
@@ -148,9 +143,7 @@ namespace Alliance.Common.Core.FakeArmy
 					{
 						MatrixFrame anchorFrame = MBItem.GetHolsterFrameByIndex(anchorIndex);
 						MatrixFrame ownFrame = MBItem.GetHolsterFrameByIndex(ownIndex);
-						// Native frames can come back unfilled: Inverse() then both pops AssertFilled
-						// ("rotation.s.w/f.w/u.w == 0.0f", MatrixFrame.cs) and computes a wrong inverse.
-						// Normalize both frames before the transform.
+						// Native frames can come back unfilled: Inverse() asserts on them; Fill() both first.
 						anchorFrame.Fill();
 						ownFrame.Fill();
 						correction = anchorFrame.TransformToParent(ownFrame.Inverse());
@@ -174,7 +167,6 @@ namespace Alliance.Common.Core.FakeArmy
 			return i;
 		}
 
-		/// <summary> Get the skeleton bone corresponding to the item_holsters's bone.</summary>
 		public static string HolsterBoneOnMonster(AllianceData.MonsterDefinition monster, string holsterBone)
 		{
 			switch (holsterBone)
@@ -191,7 +183,6 @@ namespace Alliance.Common.Core.FakeArmy
 
 		private const float DegToRad = 0.017453292f;
 
-		// The local frame of an item, based on its defined position/rotation in the XML.
 		public static MatrixFrame WeaponFrameOf(AllianceData.ItemDefinition item)
 		{
 			Vec3 position = item.WeaponPosition;
@@ -218,7 +209,6 @@ namespace Alliance.Common.Core.FakeArmy
 				subMesh.SetMaterial(material);
 			}
 		}
-		/// <summary>First bone index resolved from the candidate names (-1 when none).</summary>
 		public static sbyte ResolveBone(string skeletonName, string boneName1, string boneName2 = null)
 		{
 			foreach (string name in new[] { boneName1, boneName2 })
@@ -233,8 +223,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			return -1;
 		}
-		/// <summary>Plays a clip on a skeleton at channel 0, tracking it in the looper for
-		/// Tick-driven looping.</summary>
+		/// <summary>Plays a clip on channel 0 and records it in the looper for Tick-driven looping.</summary>
 		public static void PlayClipOn(Skeleton skeleton, ref FakeAgent.ClipLooper looper, string clipName, float speed, bool loop, string logPrefix, float maxStartOffset)
 		{
 			if (skeleton == null || string.IsNullOrEmpty(clipName)) return;
@@ -251,8 +240,7 @@ namespace Alliance.Common.Core.FakeArmy
 			looper.Set(clipName, speed, loop, randomizedStart);
 		}
 
-		/// <summary>Bakes the race scale into a frame (unmounted bodies only - mounted riders are
-		/// scaled through their local frame under the mount).</summary>
+		/// <summary>Bakes the race scale into a frame (mounted riders scale via their local frame under the mount).</summary>
 		public static MatrixFrame ScaleFrame(MatrixFrame frame, float bodyScale)
 		{
 			if (bodyScale == 1f) return frame;
@@ -260,9 +248,7 @@ namespace Alliance.Common.Core.FakeArmy
 			return frame;
 		}
 
-		/// <summary>Weapon meshes must not scale with the race's scale (e.g. the troll hammer):
-		/// since we inevitably apply the race's scale to the weapon when attaching it to the skeleton,
-		/// we must counter-scale it to get the correct size.</summary>
+		/// <summary>Counter-scales a weapon frame: skeleton attach applies the race scale, which weapon meshes must not inherit.</summary>
 		public static MatrixFrame UnscaleFrame(MatrixFrame frame, float bodyScale)
 		{
 			if (bodyScale == 1f) return frame;
@@ -284,11 +270,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Capture support: poses the model for one impostor atlas row. Row 0 (idle) is
-		/// what every standing/batched quad samples; walk rows are what MOVING individual quads
-		/// cycle through. Samples the body's idle/walk clip (mount gait + rider clip when
-		/// seated) at the normalized animation parameter and force-ticks the skeleton; falls
-		/// back to the idle clip when the action set has no walk clip.</summary>
+		/// <summary>Capture support: poses the model for one impostor atlas row (idle row 0; walk rows for moving quads).</summary>
 		internal static void SetCapturePose(FakeAgent fake, bool idle, float phase)
 		{
 			try
@@ -314,9 +296,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Capture support: true when the body and mount report their meshes/textures
-		/// as loaded, so the capture does not bake headless/gearless first poses. A failed check
-		/// reports ready so a capture can never stall.</summary>
+		/// <summary>Capture support: true when the body and mount report their resources loaded (a failed check reports ready).</summary>
 		internal static bool AreVisualResourcesReady(FakeAgent fake)
 		{
 			try
@@ -332,9 +312,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Capture support: duration (seconds) of the walk clip the pose row samples
-		/// come from. Moving impostors use it to advance the captured poses at the clip's real
-		/// cadence. Mounted captures report the mount gait duration (the dominant leg motion).</summary>
+		/// <summary>Capture support: duration (s) of the captured walk clip; mounted reports the mount gait.</summary>
 		internal static float GetCaptureWalkCycleSeconds(FakeAgent fake)
 		{
 			try
@@ -377,9 +355,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>The movement heading (radians) encoded in a frame: euler z of a +Y-facing
-		/// rotation. Shared heading convention of FakeAgent.Tick's movement branch and of the
-		/// impostor quad/batch/capture paths - extract here so all of them stay in sync.</summary>
+		/// <summary>Movement heading (radians) encoded in a frame; shared convention of FakeAgent.Tick and the impostor quad/batch/capture paths.</summary>
 		internal static float ExtractYaw(MatrixFrame frame)
 		{
 			Vec3 forward = frame.rotation.f;

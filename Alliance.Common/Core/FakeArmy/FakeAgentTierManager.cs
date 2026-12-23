@@ -6,58 +6,44 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Automatic distance-based tier selection for fakes that opted in (AutoTier):
-	/// Lod0 (FaceGen body) for the closest fakes, Lod1 in the mid bubble, Lod2 elsewhere.
-	/// Budgets bound the expensive tiers; enter/exit radii provide hysteresis. Scans are
-	/// throttled and the resulting switches are applied a little each frame under a small
-	/// time budget, so expensive skeleton swaps never bunch into one visible frame drop.
-	/// </summary>
+	/// <summary>Distance-based automatic tier selection (Lod0/Lod1/Lod2) for AutoTier fakes, with budgets and hysteresis.</summary>
 	public static class FakeAgentTierManager
 	{
-		// Lod2 far away, Lod1 in the mid bubble, Lod0 (FaceGen body) for the closest fakes once
-		// it is stable in live missions. Budgets bound the expensive tiers; everyone else stays
-		// a billboard. Enter/exit radii provide hysteresis so boundary fakes do not oscillate.
+		// Tier radii in meters; enter/exit pairs give hysteresis.
 		private const float Lod0EnterDistance = 18f;
 		private const float Lod0ExitDistance = 26f;
-		private const float Lod1EnterDistance = 40f;
-		private const float Lod1ExitDistance = 55f;
-		/// <summary>Hard LOD1 cap: the promotion budget never exceeds this count.</summary>
-		private const int MaxLod1Fakes = 512;
-		/// <summary>How often the candidate set is re-scanned. The actual tier switches are
-		/// spread over frames by a small time budget (see <see cref="TierApplyBudgetMs"/>), so a
-		/// scan enqueues work instead of creating all its skeletons in one frame.</summary>
+		private const float Lod1EnterDistance = 30f;
+		private const float Lod1ExitDistance = 42f;
+		/// <summary>Hard Lod1 cap for unpinned fakes, enforced at apply time against the precise population counter.</summary>
+		private const int MaxLod1Fakes = 400;
+		/// <summary>Heroes/banner bearers keep their skeleton within this radius; beyond it they demote only with an atlas.</summary>
+		private const float PinnedExitDistance = 60f;
+		private const double TierSwitchCooldownSeconds = 2.0;
+		/// <summary>Smoothed camera speed (m/s) above which all tier switching freezes (fly/editor cameras).</summary>
+		private const float SwitchFreezeSpeed = 12f;
+		private static Vec3 _speedCameraOrigin;
+		private static bool _speedCameraValid;
+		private static float _cameraSpeed;
+		/// <summary>Scan interval in seconds; queued switches apply per frame under the apply budget.</summary>
 		private const float TierScanInterval = 0.15f;
-		/// <summary>Promotions/demotions a single scan may enqueue. The queue drains at a
-		/// frame-paced budget, so these are burst limits, not per-frame costs.</summary>
-		private const int MaxTierPromotionsPerScan = 192;
+		/// <summary>Max tier changes the main loop enqueues per scan, promotions and demotions alike.</summary>
+		private const int MaxTierChangesPerScan = 64;
 		/// <summary>Lod1 demotions are processed before promotions, with their own cap.</summary>
 		private const int MaxLod1DemotionsPerScan = 192;
 		private const int MaxLod1SwapsPerScan = 64;
 		/// <summary>Billboards outside this camera cone (≈ ±60°) never promote to Lod1.</summary>
 		private const float MinPromoteAlignment = 0.5f;
-		/// <summary>In-radius Lod1 fakes BEHIND the camera (alignment below this) hold slots
-		/// donatable to a promotion - the demand-driven slot release (no proactive churn).</summary>
+		/// <summary>In-radius Lod1 fakes behind the camera (below this alignment) donate their slot to a promotion.</summary>
 		private const float BehindReleaseAlignment = 0.25f;
-		/// <summary>Per-frame time allowed for applying queued tier switches (skeleton creation
-		/// costs a fraction of a millisecond each): keeps switches off one frame instead of a
-		/// periodic burst.</summary>
-		private const float TierApplyBudgetMs = 3f;
-		/// <summary>Lod0 still trips FaceGen asserts inside live missions - the automatic
-		/// manager keeps the closest fakes at Lod1 until that is resolved.</summary>
+		private const float TierApplyBudgetMs = 2f;
+		/// <summary>Disabled: Lod0 still trips FaceGen asserts in live missions.</summary>
 		internal static bool AutoLod0Enabled = false;
-		/// <summary>When a Lod0 switch degrades to Lod1 (budget full, FaceGen refused), scans
-		/// must stop re-enqueueing Lod0 for that fake: the refusal would repeat forever and
-		/// every scan would destroy/rebuild its Lod1 skeleton. Cooldown in scans; after it
-		/// expires the fake may try Lod0 again (budget space may have freed).</summary>
+		/// <summary>Scans to skip Lod0 re-enqueueing after a refusal (prevents destroy/rebuild loops).</summary>
 		private const int Lod0RefusalCooldownScans = 20;
 		private static readonly Dictionary<FakeAgent, int> _lod0RefusalCooldown = new Dictionary<FakeAgent, int>();
 		private static float _tierScanCooldown;
 		private static bool _autoTierDiagnosticLogged;
 
-		/// <summary>A tier change found by a scan, waiting for its frame-budget slice. Mutable so
-		/// a later scan can update the target while it is still queued (never two entries for
-		/// the same fake).</summary>
 		private sealed class PendingTierChange
 		{
 			public FakeAgent Fake;
@@ -66,17 +52,13 @@ namespace Alliance.Common.Core.FakeArmy
 
 		private static readonly Queue<PendingTierChange> _pendingTierChanges = new Queue<PendingTierChange>();
 		private static readonly Dictionary<FakeAgent, PendingTierChange> _pendingTierChangesByFake = new Dictionary<FakeAgent, PendingTierChange>();
-		/// <summary>Reused candidate buffer for the tier scan (avoids per-scan allocations).</summary>
 		private static readonly List<(float DistanceSq, FakeAgent Fake)> _tierCandidates = new List<(float, FakeAgent)>();
-		// Reused exchange buffers: donors available for a swap this scan, and donors already
-		// queued back to Lod2 (skipped by the rest of the promotion loop).
+		// Reused exchange buffers: swap donors this scan, and donors already queued back to Lod2.
 		private static readonly List<FakeAgent> _lod1SwapDonors = new List<FakeAgent>();
 		private static readonly HashSet<FakeAgent> _lod1SwappedOut = new HashSet<FakeAgent>();
 		private static readonly System.Diagnostics.Stopwatch _tierApplyWatch = new System.Diagnostics.Stopwatch();
 
-		// Camera state of the last UpdateTiers call: pending switches are revalidated against
-		// it right before they are applied, so a target computed near the camera in front is
-		// dropped once the player moved/turned away (the queue can never apply stale work).
+		// Camera state of the last UpdateTiers call: pending switches are revalidated against it before applying.
 		private static Vec3 _lastCameraOrigin;
 		private static Vec3 _lastCameraForward;
 		private static bool _lastViewPriority;
@@ -87,12 +69,32 @@ namespace Alliance.Common.Core.FakeArmy
 				|| fake._character.HasClassType(AgentExtensions.ClassType.BannerBearer);
 		}
 
-		/// <summary>Filters a queued switch against the CURRENT camera: promotions computed
-		/// near the camera are dropped once the player moved/turned away, demotions once the
-		/// fake is near and in view again. Dropped switches are re-decided by the next scan.</summary>
+		/// <summary>Pinned fakes demote only beyond the pin radius AND with an impostor atlas (else they'd stay invisible).</summary>
+		private static bool PinnedMayDemote(FakeAgent fake, float distanceSq)
+		{
+#if SERVER
+			return false;
+#else
+			if (distanceSq <= PinnedExitDistance * PinnedExitDistance) return false;
+			bool mounted = FakeAgentImpostor.IsMountedRoster(fake, fake._character, fake._equipmentSeed);
+			string key = FakeImpostorCache.KeyOf(fake._character, fake._cultureId, fake._swapColors, mounted);
+			return FakeImpostorCache.IsKeyAvailable(key);
+#endif
+		}
+
+		private static bool InSwitchCooldown(FakeAgent fake)
+		{
+			return FakeAgent.TimeSeconds() - fake._lastTierSwitchTime < TierSwitchCooldownSeconds;
+		}
+
+		/// <summary>Revalidates a queued switch against the current camera; stale ones are re-decided by the next scan.</summary>
 		private static bool IsSwitchStillRelevant(FakeAgent fake, FakeAgent.FakeAgentTier target)
 		{
-			if (IsPinnedToLod1(fake)) return target != FakeAgent.FakeAgentTier.Lod2Impostor;
+			if (IsPinnedToLod1(fake))
+			{
+				if (target != FakeAgent.FakeAgentTier.Lod2Impostor) return true;
+				return PinnedMayDemote(fake, (fake._frame.origin - _lastCameraOrigin).LengthSquared);
+			}
 			Vec3 delta = fake._frame.origin - _lastCameraOrigin;
 			float distanceSq = delta.LengthSquared;
 			bool alignmentKnown = false;
@@ -121,8 +123,7 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Queued tier switches still waiting for a frame slice (perf diagnostics).</summary>
 		public static int PendingTierChangeCount => _pendingTierChanges.Count;
 
-		/// <summary>Drops queued switches (e.g. the owner toggled automatic LOD off): applying
-		/// an old target after a deliberate freeze would switch fakes behind the owner's back.</summary>
+		/// <summary>Drops queued switches (e.g. the owner toggled automatic LOD off).</summary>
 		public static void CancelPendingTierChanges()
 		{
 			_pendingTierChanges.Clear();
@@ -130,8 +131,14 @@ namespace Alliance.Common.Core.FakeArmy
 			_tierScanCooldown = 0f;
 		}
 
-		/// <summary>Adds/updates a queued switch. Callers still run the scan's budget logic;
-		/// this only deduplicates the fake and keeps the queue order (demotions first).</summary>
+		/// <summary>Invalidates the smoothed camera-speed tracking (call on mission teardown).</summary>
+		public static void ResetCameraSpeedTracking()
+		{
+			_speedCameraValid = false;
+			_cameraSpeed = 0f;
+		}
+
+		/// <summary>Adds or updates a queued switch, deduplicated per fake.</summary>
 		private static void EnqueueTierChange(FakeAgent fake, FakeAgent.FakeAgentTier target)
 		{
 			if (fake == null || target == fake._tier) return;
@@ -145,8 +152,6 @@ namespace Alliance.Common.Core.FakeArmy
 			_pendingTierChanges.Enqueue(pending);
 		}
 
-		/// <summary>Applies queued switches for at most <see cref="TierApplyBudgetMs"/> per
-		/// frame. Called every frame, including frames where no new scan is due.</summary>
 		private static void ApplyPendingTierChanges()
 		{
 			if (_pendingTierChanges.Count == 0) return;
@@ -164,22 +169,22 @@ namespace Alliance.Common.Core.FakeArmy
 					continue;
 				}
 				if (fake._tier == pending.Target) continue;
+				// Respect the cooldown at apply time too (the fake may have switched while queued).
+				if (InSwitchCooldown(fake)) continue;
+				// Hard Lod1 budget at apply time, against the precise population counter (the scan estimate leaks).
+				if (pending.Target == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton
+					&& !IsPinnedToLod1(fake)
+					&& FakeAgent.Lod1Population >= MaxLod1Fakes)
+					continue;
 				if (!IsSwitchStillRelevant(fake, pending.Target)) continue;
 				fake.SetTier(pending.Target);
-				// Record a refused Lod0 (SetTier degraded to Lod1) so the next scans stop
-				// chasing it (see Lod0RefusalCooldownScans).
+				// Record a refused Lod0 (SetTier degraded to Lod1); see Lod0RefusalCooldownScans.
 				if (pending.Target == FakeAgent.FakeAgentTier.Lod0FullVisuals && fake._tier != FakeAgent.FakeAgentTier.Lod0FullVisuals)
 					_lod0RefusalCooldown[fake] = Lod0RefusalCooldownScans;
 			}
 		}
 
-		/// <summary>Distance-based automatic tier selection for fakes that opted in
-		/// (<see cref="AutoTier"/>). An explicit list confines the update to those fakes
-		/// (benchmark / external owners); the global registry is used when null. Scans are
-		/// throttled; the resulting switches are applied a little each frame under a small time
-		/// budget, so callers may invoke it every frame and expensive skeleton swaps never bunch
-		/// into one visible frame drop. <paramref name="cameraForward"/> enables view priority:
-		/// fakes in front of the camera are promoted first.</summary>
+		/// <summary>Throttled tier scans; switches apply per frame under a budget. cameraForward enables view priority.</summary>
 		public static void UpdateTiers(float dt, Vec3? cameraOrigin, IReadOnlyList<FakeAgent> fakes = null, Vec3? cameraForward = null)
 		{
 #if SERVER
@@ -196,14 +201,27 @@ namespace Alliance.Common.Core.FakeArmy
 				_lastCameraForward = _lastCameraForward.NormalizedCopy();
 			}
 			_tierScanCooldown -= dt;
-			// Draining and scanning run concurrently: a fresh scan only UPDATES the pending
-			// targets (EnqueueTierChange rewrites them), which keeps the queue in sync with
-			// the camera instead of applying stale far-away decisions.
+			// Smoothed camera speed (m/s): fast cameras freeze switching (SwitchFreezeSpeed); pending work is dropped.
+			if (dt > 0.0001f)
+			{
+				if (_speedCameraValid)
+				{
+					float speed = (cameraOrigin.Value - _speedCameraOrigin).Length / dt;
+					_cameraSpeed = _cameraSpeed * 0.8f + speed * 0.2f;
+				}
+				_speedCameraOrigin = cameraOrigin.Value;
+				_speedCameraValid = true;
+			}
+			if (_cameraSpeed > SwitchFreezeSpeed)
+			{
+				if (_pendingTierChanges.Count > 0) CancelPendingTierChanges();
+				return;
+			}
+			// Scans only rewrite pending targets, keeping the queue in sync with the camera.
 			ApplyPendingTierChanges();
 			if (_tierScanCooldown > 0f) return;
 			_tierScanCooldown = TierScanInterval;
 
-			// Drop cooldown entries for fakes that no longer exist or left automatic LOD.
 			if (_lod0RefusalCooldown.Count > 0)
 			{
 				List<FakeAgent> staleCooldowns = null;
@@ -223,9 +241,7 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"[FakeAgent] automatic LOD active: Lod0 < {Lod0EnterDistance:0}m ({(AutoLod0Enabled ? "enabled" : "disabled - FaceGen unstable")}), Lod1 < {Lod1EnterDistance:0}m (max {MaxLod1Fakes}), rest Lod2.", LogLevel.Warning);
 			}
 
-			// Collect the fakes close enough to matter (plus any already-promoted fake that
-			// must be demoted when it leaves the bubble), nearest first. The list is reused:
-			// allocating ~10k tuples every scan was a periodic GC/alloc spike of its own.
+			// Collect candidates nearest first, including promoted fakes that must demote once out of the bubble.
 			Vec3 forward = Vec3.Zero;
 			bool viewPriority = cameraForward.HasValue && cameraForward.Value.LengthSquared > 0.001f;
 			if (viewPriority)
@@ -242,8 +258,7 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				FakeAgent fake = source[i];
 				if (fake == null || fake._character == null || !fake.IsValid) continue;
-				// Opt-in only: explicit tier choices (cinematic extras, UI previews, the
-				// benchmark's A/B lines) must never be switched behind their owner's back.
+				// Opt-in only: explicit tier choices must never be switched behind their owner's back.
 				if (!fake.AutoTier) continue;
 				Vec3 delta = fake._frame.origin - cameraOrigin.Value;
 				float distanceSq = delta.LengthSquared;
@@ -252,9 +267,8 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			candidates.Sort((a, b) => a.DistanceSq.CompareTo(b.DistanceSq));
 
-			// Demote Lod1 fakes that left their exit radius. Fakes BEHIND the camera are NOT
-			// proactively demoted: they donate their slot on demand (see the swap donors
-			// below), so the churn stops once the player stops. Pinned fakes never demote.
+			// Behind-camera Lod1 fakes are not demoted here: they donate their slot on demand (swap donors below).
+			// Pinned fakes demote through the main decision loop only (PinnedMayDemote checks atlas availability).
 			int demotions = 0;
 			for (int i = candidates.Count - 1; i >= 0 && demotions < MaxLod1DemotionsPerScan; i--)
 			{
@@ -262,27 +276,24 @@ namespace Alliance.Common.Core.FakeArmy
 				if (fake._tier != FakeAgent.FakeAgentTier.Lod1SimpleSkeleton) continue;
 				if (IsPinnedToLod1(fake)) continue;
 				if (candidates[i].DistanceSq <= Lod1ExitDistance * Lod1ExitDistance) continue;
+				if (InSwitchCooldown(fake)) continue;
 				EnqueueTierChange(fake, FakeAgent.FakeAgentTier.Lod2Impostor);
 				demotions++;
 			}
 
 			int lod0Budget = AutoLod0Enabled ? FakeAgent.MaxLod0Fakes : 0;
-			// Promotions only: the budget accounts for the current Lod1 population and
-			// promotions stop once exhausted (demotions are radius-driven only, see above).
+			// Promotions only: budget = cap minus current Lod1 population (demotions are radius-driven only).
 			int lod1Count = 0;
 			for (int i = 0; i < candidates.Count; i++)
 				if (candidates[i].Fake._tier == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton && !IsPinnedToLod1(candidates[i].Fake)) lod1Count++;
-			// Fakes still LOD2 in tier but already queued for promotion consume budget too,
-			// otherwise a rescan while the queue drains would over-enqueue past the cap.
+			// Fakes queued for promotion but still Lod2 consume budget too (rescans would over-enqueue).
 			foreach (PendingTierChange pending in _pendingTierChangesByFake.Values)
 				if (pending.Target == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton
 					&& pending.Fake._tier == FakeAgent.FakeAgentTier.Lod2Impostor
 					&& !IsPinnedToLod1(pending.Fake))
 					lod1Count++;
 			int lod1Budget = Math.Max(0, MaxLod1Fakes - lod1Count);
-			// Budget-exhausted exchanges: in-radius Lod1 fakes BEHIND the camera donate their
-			// slot to a promotion (one demotion per promotion - the only way the ring follows
-			// the camera once the budget is full).
+			// Budget exhausted: in-radius Lod1 fakes behind the camera donate their slot, one demotion per promotion.
 			_lod1SwapDonors.Clear();
 			if (lod1Budget == 0)
 			{
@@ -306,17 +317,18 @@ namespace Alliance.Common.Core.FakeArmy
 				}
 			}
 			int swaps = 0;
-			int promotions = 0;
+			int enqueuedChanges = 0;
 			for (int i = 0; i < candidates.Count; i++)
 			{
 				FakeAgent fake = candidates[i].Fake;
 				if (_lod1SwappedOut.Remove(fake)) continue;
+				// Cooldown: a fake that just switched is left alone this scan (both directions).
+				if (InSwitchCooldown(fake)) continue;
 				float distance = (float)Math.Sqrt(candidates[i].DistanceSq);
 				FakeAgent.FakeAgentTier current = fake._tier;
 				float lod0Radius = current == FakeAgent.FakeAgentTier.Lod0FullVisuals ? Lod0ExitDistance : Lod0EnterDistance;
 				float lod1Radius = current == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton ? Lod1ExitDistance : Lod1EnterDistance;
-				// View gate: billboards only promote inside the camera cone. Skeletons are
-				// unaffected (hysteresis keeps them until their exit radius).
+				// View gate: billboards promote only inside the camera cone; skeletons keep hysteresis.
 				bool inFront = true;
 				if (viewPriority && current == FakeAgent.FakeAgentTier.Lod2Impostor)
 				{
@@ -331,17 +343,17 @@ namespace Alliance.Common.Core.FakeArmy
 				FakeAgent.FakeAgentTier target;
 				if (IsPinnedToLod1(fake))
 				{
-					// Heroes/banner bearers are skeletons at any distance: they never become
-					// impostors (no baked atlas) and stay out of the Lod1 budget.
-					target = FakeAgent.FakeAgentTier.Lod1SimpleSkeleton;
+					// Pinned fakes demote only once their atlas exists - an invisible hero is never acceptable.
+					target = PinnedMayDemote(fake, candidates[i].DistanceSq)
+						? FakeAgent.FakeAgentTier.Lod2Impostor
+						: FakeAgent.FakeAgentTier.Lod1SimpleSkeleton;
 				}
 				else if (lod0Budget > 0 && distance <= lod0Radius)
 				{
 					target = FakeAgent.FakeAgentTier.Lod0FullVisuals;
 					lod0Budget--;
 				}
-				// An in-radius Lod1 keeps its tier even with an exhausted budget - demoting it
-				// to hold the cap ping-pongs boundary fakes (next scan re-promotes them).
+				// An in-radius Lod1 keeps its tier even with an exhausted budget (demoting would ping-pong).
 				else if (distance <= lod1Radius && (current == FakeAgent.FakeAgentTier.Lod1SimpleSkeleton || (inFront && lod1Budget > 0)))
 				{
 					target = FakeAgent.FakeAgentTier.Lod1SimpleSkeleton;
@@ -353,8 +365,7 @@ namespace Alliance.Common.Core.FakeArmy
 					&& swaps < MaxLod1SwapsPerScan
 					&& _lod1SwapDonors.Count > 0)
 				{
-					// One-for-one exchange with a far donor: the near billboard becomes the
-					// skeleton, the donor is queued back to Lod2.
+					// One-for-one exchange with a far donor: the near billboard becomes the skeleton.
 					FakeAgent donor = _lod1SwapDonors[_lod1SwapDonors.Count - 1];
 					_lod1SwapDonors.RemoveAt(_lod1SwapDonors.Count - 1);
 					_lod1SwappedOut.Add(donor);
@@ -367,17 +378,15 @@ namespace Alliance.Common.Core.FakeArmy
 					target = FakeAgent.FakeAgentTier.Lod2Impostor;
 				}
 				if (target == current) continue;
-				// A fake whose Lod0 was recently refused stays at its degraded tier: skip the
-				// re-enqueue and count the cooldown down (one unit per scan).
+				// Recently refused Lod0: skip the re-enqueue and count the cooldown down.
 				if (target == FakeAgent.FakeAgentTier.Lod0FullVisuals && _lod0RefusalCooldown.TryGetValue(fake, out int cooldown))
 				{
 					if (cooldown > 1) { _lod0RefusalCooldown[fake] = cooldown - 1; continue; }
-					// Cooldown expired: clear it and try Lod0 again.
 					_lod0RefusalCooldown.Remove(fake);
 				}
-				if (promotions >= MaxTierPromotionsPerScan) break;
+				if (enqueuedChanges >= MaxTierChangesPerScan) break;
 				EnqueueTierChange(fake, target);
-				promotions++;
+				enqueuedChanges++;
 			}
 #endif
 		}

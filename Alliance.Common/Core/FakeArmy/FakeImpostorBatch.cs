@@ -1,4 +1,4 @@
-﻿#if !SERVER
+#if !SERVER
 using System;
 using System.Collections.Generic;
 using TaleWorlds.Engine;
@@ -7,99 +7,114 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Batches STATIC Lod2 impostors into ONE merged mesh per texture key: a single entity +
-	/// mesh + draw call for every impostor sharing that texture (draw-call submission was the
-	/// crowd bottleneck). Every member's quad is heading-locked: it keeps the fake's heading
-	/// and snaps 90 deg to the captured atlas view chosen for the camera; a budgeted rebuild
-	/// recomputes the views once the camera moved <see cref="ReyawDistance"/> from the bake
-	/// position. Moving impostors stay individual and rejoin on arrival.
-	/// Kill switch: FakeAgentImpostor.ImpostorBatching.
-	/// </summary>
+	/// <summary>Batches Lod2 impostors into merged double-buffered mesh pairs per texture key (statics + movers, one draw call each); 
+	/// walk animation runs through per-MetaMesh args, and members join/leave around the near-camera band. 
+	/// Kill switch: FakeAgentImpostor.ImpostorBatching.</summary>
 	public static class FakeImpostorBatch
 	{
-		private class Member
+		/// <summary>Which mesh pair of a batch a member's quad is currently baked into.</summary>
+		internal enum BatchPair
 		{
-			public FakeAgent Fake;
-			public Vec3 Origin;
-			/// <summary>The fake's heading (radians); the quad yaw derives from it
-			/// (<c>Heading - view * 90 deg</c>).</summary>
-			public float Heading;
-			/// <summary>The quad's own yaw, baked during the last rebuild.</summary>
-			public float Yaw;
-			public float Width;
-			public float Height;
-			/// <summary>True once a published batch mesh contains this member's quad. Joins
-			/// happen after the batch tick, so a fresh member must keep its own quad visible
-			/// until the next rebuild includes it - calling OnBatchDisplayed earlier hid the
-			/// impostor completely for a few frames (no batch quad, hidden own quad).</summary>
-			public bool Included;
+			None = -1,
+			Statics = 0,
+			Movers = 1,
 		}
 
-		private class Batch
+		/// <summary>A fake's quad baked into one of a batch's mesh pairs.</summary>
+		internal class Member
+		{
+			public FakeAgent Fake;
+			/// <summary>Owning batch (member records are cached on the fake via FakeAgent._batchMember).</summary>
+			public Batch Owner;
+			public Vec3 Origin;
+			public float Heading;
+			/// <summary>The quad's own yaw (Heading - view * sector), baked during the last rebuild.</summary>
+			public float Yaw;
+			/// <summary>The atlas view the last rebuild baked; the camera-drift pre-pass compares against it.</summary>
+			public int View;
+			/// <summary>The member's random walk-phase row: the shared movers args Y offset advances it from that row.</summary>
+			public int PhaseRow;
+			public bool Moving;
+			public float Width;
+			public float Height;
+			/// <summary>The mesh pair currently containing this member's quad; a fresh member starts as <see cref="BatchPair.None"/> so it keeps its own quad visible until the next rebuild includes it.</summary>
+			public BatchPair IncludedPair;
+		}
+
+		/// <summary>Double-buffered MetaMesh slot pair on the batch entity: a rebuild writes the hidden slot, publishes it, and the previous slot is hidden one tick LATER.</summary>
+		internal class SlotPair
+		{
+			public MetaMesh A;
+			public MetaMesh B;
+			public bool UsingB;
+			public MetaMesh Current => UsingB ? B : A;
+			/// <summary>The previous slot, still visible on the publish tick; hidden at the start of the next tick.</summary>
+			public MetaMesh PendingHide;
+			/// <summary>A rebuild published a mesh: the next <see cref="FakeImpostorBatch.Tick"/> completes the publish (hides members' own quads it contains).</summary>
+			public bool PendingDisplay;
+
+			public void Reset()
+			{
+				A = null;
+				B = null;
+				UsingB = false;
+				PendingHide = null;
+				PendingDisplay = false;
+			}
+		}
+
+		/// <summary>One texture key's batch: the merged-mesh entity, its slot pairs and its members.</summary>
+		internal class Batch
 		{
 			public string Key;
 			public Texture Texture;
 			public Scene Scene;
-			/// <summary>Members keyed by fake: Leave is O(1) - a mass move (10k leaves in one
-			/// frame) must not pay a linear member scan per departure.</summary>
 			public Dictionary<FakeAgent, Member> Members = new Dictionary<FakeAgent, Member>();
 			public GameEntity Entity;
-			/// <summary>Cached material (impostor material copy + this key's texture). Created once and
-			/// reused across rebuilds: recreating it every rebuild re-uploaded the texture and
-			/// made whole batches blink.</summary>
 			public Material Material;
-			/// <summary>Double-buffered merged meshes on the same entity. A rebuild writes the
-			/// next generation into the hidden slot, then publishes it. The previously visible
-			/// slot is hidden one Tick LATER (see <see cref="PendingHide"/>): hiding both slots
-			/// in the same tick made a whole batch blink for one frame whenever it re-aimed.</summary>
-			public MetaMesh MetaMeshA;
-			public MetaMesh MetaMeshB;
-			/// <summary>Which double-buffer slot is currently visible (B when true).</summary>
-			public bool UsingB;
-			/// <summary>The previous generation, still visible on the publish tick. Hidden at
-			/// the start of the next tick, after the new slot has had a full frame to become
-			/// renderable. Hiding it in the publish tick itself left a one-frame gap.</summary>
-			public MetaMesh PendingHide;
-			/// <summary>A rebuild published a mesh: the next <see cref="ProcessPending"/> hides
-			/// the individual quads of the members it contains (see <see cref="Member.Included"/>).</summary>
-			public bool PendingDisplay;
-			/// <summary>Membership/extent changed: recompute the entity bounding box. Camera-only
-			/// re-aims keep the same extents and skip the recompute (which can disrupt culling
-			/// for a frame).</summary>
+			public SlotPair Statics = new SlotPair();
+			public SlotPair Movers = new SlotPair();
+			/// <summary>Membership/extent or mover drift changed: recompute the bounding box (movers walk outside the box baked at join time - a stale box frustum-culls the batch).</summary>
 			public bool BoundsDirty;
-			/// <summary>Camera position the current baked facings were aimed at (null until the
-			/// first camera-aware rebuild).</summary>
 			public Vec3? BakeCameraOrigin;
-			/// <summary>Latest camera position a pending rebuild should aim at.</summary>
 			public Vec3? PendingCameraOrigin;
 			public bool Dirty;
-			/// <summary>A member left (promotion to Lod1, move, hide): the current mesh still
-			/// draws its quad, so this rebuild is visually urgent - the ghost billboard would
-			/// otherwise cover the new skeleton/quad until the regular budget reaches it.</summary>
+			/// <summary>A static member left: the current mesh still draws its quad, so this rebuild is visually urgent (mover ghosts self-heal at the mover bake rate).</summary>
 			public bool Urgent;
+			/// <summary>The pending rebuild was scheduled by a mover re-bake: rebuild ONLY the movers pair and keep the frozen bake camera for view selection.</summary>
+			public bool DirtyFromMovers;
+			/// <summary>Distance-squared of the nearest moving member at the last bake; drives the adaptive mover interval.</summary>
+			public float MoverMinDistSq = 2025f;
+			/// <summary>Members currently walking in this batch; while > 0 the movers pair re-bakes at the adaptive interval.</summary>
+			public int MovingCount;
+			public bool MoversDirty;
+			public double LastMoverRebuild;
 		}
 
-		/// <summary>Last camera origin the simulation host published for this frame: the
-		/// re-yaw checks read it so merged impostors re-aim when the viewer walks around them.
-		/// Hosts that tick their fakes manually (benchmark) must set it too.</summary>
+		/// <summary>Last camera origin the simulation host published for this frame (hosts ticking fakes manually must set it too).</summary>
 		public static Vec3? LastTickCameraOrigin;
 
 		private static readonly Dictionary<string, Batch> _batches = new Dictionary<string, Batch>(StringComparer.Ordinal);
-		/// <summary>Reused per-tick batch key buffer (a per-frame allocation was GC churn).</summary>
 		private static readonly List<string> _tickKeys = new List<string>();
+		/// <summary>Benchmark cost bisection: when true, every batch mesh renders nothing while the rest of the scene stays; 
+		/// rebuilds published while hidden stay masked off.</summary>
+		private static bool _hiddenForDiagnostics;
 		private const int MaxRebuildsPerFrame = 2;
-		/// <summary>Priority budget for batches that lost a member (ghost removal). Kept
-		/// separate from the regular membership/camera budget so neither starves the other.</summary>
+		/// <summary>Priority budget for batches that lost a STATIC member (ghost removal).</summary>
 		private const int MaxUrgentRebuildsPerFrame = 8;
+		/// <summary>Hard count ceiling for mover re-bakes, alongside the time budget (safety valve).</summary>
+		private const int MaxMoverRebuildsPerFrame = 8;
+		private const double MaxMoverRebuildBudgetMs = 3.0;
+		private static readonly System.Diagnostics.Stopwatch _moverBakeWatch = new System.Diagnostics.Stopwatch();
+		/// <summary>Rotating start index over <see cref="_tickKeys"/> (lane fairness).</summary>
+		private static int _tickCursor;
 		/// <summary>Camera displacement (meters) past which the baked atlas views are recomputed.</summary>
 		private const float ReyawDistance = 8f;
-		/// <summary>Lifetime rebuild counters for the benchmark perf line: continuous churn and
-		/// urgent ghost cleanup are otherwise invisible in the log.</summary>
+		/// <summary>Minimum adaptive mover re-bake interval (seconds); distant batches adapt their interval UP from this floor.</summary>
+		private const float MoverRebuildInterval = 0.04f;
 		private static int _rebuildCount;
 		private static int _urgentRebuildCount;
-		/// <summary>Once-per-reason diagnostics: a silently-refused join looks exactly like
-		/// "batching does nothing" from the outside.</summary>
+		private static int _moverRebuildCount;
 		private static readonly HashSet<string> _refusalLogged = new HashSet<string>(StringComparer.Ordinal);
 
 		private static void LogRefusalOnce(string reason)
@@ -108,17 +123,21 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"[FakeImpostorBatch] join refused: {reason}.", LogLevel.Warning);
 		}
 
-		/// <summary>Joins the fake's impostor quad into its texture key's batch. The fake must
-		/// hide its own quad when this returns true (the batch now displays it).</summary>
+		/// <summary>Joins the fake's impostor quad into its texture key's batch (near-camera movers are refused and render individually); 
+		/// the own quad stays visible until a rebuilt mesh contains it. Server-side this is compiled out.</summary>
 		internal static bool TryJoin(FakeAgent fake, string key, Texture texture, MatrixFrame frame, float width, float height)
 		{
 			if (fake == null) { LogRefusalOnce("no fake"); return false; }
 			if (string.IsNullOrEmpty(key)) { LogRefusalOnce("no key"); return false; }
 			if (texture == null) { LogRefusalOnce("no texture"); return false; }
 			if (fake.Scene == null) { LogRefusalOnce("fake has no scene"); return false; }
-			// Remove any stale membership FIRST (rejoin after a move): Leave() destroys a batch
-			// left with zero members, so it must never run on the batch being created below -
-			// that orphaned every first join (fake quad hidden, batch gone: nothing rendered).
+			// Texture mismatch BEFORE Leave: a refused join must leave the fake's existing membership untouched.
+			if (_batches.TryGetValue(key, out Batch existing) && existing.Texture != texture)
+			{
+				LogRefusalOnce("texture mismatch within a batch");
+				return false;
+			}
+			// Leave first: it destroys an empty batch, so it must never run on the batch created below.
 			bool joiningWasBatched = fake._batched;
 			Leave(fake);
 			if (!_batches.TryGetValue(key, out Batch batch))
@@ -128,52 +147,68 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			else if (batch.Scene != fake.Scene)
 			{
-				// The scene changed between crowds (mission restart): the old entity died with
-				// its scene - never Remove it (native assert). Move the batch to the live scene;
-				// the rebuild recreates the entity and resources there. Until that rebuild
-				// publishes, members are contained in NO live mesh: restore their own quads
-				// (OnBatchLost, same fallback as a rebuild failure) or the whole crowd stays
-				// invisible until the budgeted rebuild happens to run.
+				// Scene changed between crowds: the old entity died with its scene - never Remove (native assert);
+				// members fall back to their own quads until the rebuild.
 				batch.Entity = null;
-				batch.MetaMeshA = null;
-				batch.MetaMeshB = null;
-				batch.UsingB = false;
-				batch.PendingHide = null;
-				batch.PendingDisplay = false;
+				batch.Statics.Reset();
+				batch.Movers.Reset();
 				batch.BoundsDirty = true;
 				batch.Material = null;
 				batch.Scene = fake.Scene;
 				batch.Dirty = true;
-				foreach (Member member in batch.Members.Values)
+				batch.DirtyFromMovers = false;
+				foreach (Member staleMember in batch.Members.Values)
 				{
-					member.Included = false;
-					FakeAgentImpostor.OnBatchLost(member.Fake);
+					staleMember.IncludedPair = BatchPair.None;
+					FakeAgentImpostor.OnBatchLost(staleMember.Fake);
 				}
-				// The joining fake left the member list above (Leave): un-hide it too, or its
-				// own quad stays hidden while nothing displays it (TryBatchJoin re-batches on
-				// success; on failure the visible quad is the correct fallback).
+				// The joining fake was removed by Leave: un-hide it too.
 				if (joiningWasBatched) FakeAgentImpostor.OnBatchLost(fake);
 			}
-			if (batch.Texture != texture) { LogRefusalOnce("texture mismatch within a batch"); return false; }
 			float heading = FakeAgentHelper.ExtractYaw(frame);
-			batch.Members[fake] = new Member { Fake = fake, Origin = frame.origin, Heading = heading, Yaw = heading, Width = width, Height = height, Included = false };
+			Member member = new Member
+			{
+				Fake = fake,
+				Owner = batch,
+				Origin = frame.origin,
+				Heading = heading,
+				Yaw = heading,
+				View = 0,
+				Moving = false,
+				// Same formula as the individual impostors' pose clock, so a fake keeps its phase across the individual/batched boundary.
+				PhaseRow = fake._walkFrameOffsetCached % FakeImpostorCache.WalkFrameCount,
+				Width = width,
+				Height = height,
+				IncludedPair = BatchPair.None
+			};
+			batch.Members[fake] = member;
+			fake._batchMember = member;
 			batch.BoundsDirty = true;
 			batch.Dirty = true;
 			return true;
 		}
 
-		/// <summary>Removes the fake from its batch (move, hide, despawn). Its own quad must be
-		/// shown again by the caller.</summary>
+		/// <summary>Removes the fake from its batch; its own quad must be shown again by the caller.</summary>
 		internal static void Leave(FakeAgent fake)
 		{
 			if (fake == null || fake.ImpostorTextureKey == null) return;
 			if (_batches.TryGetValue(fake.ImpostorTextureKey, out Batch batch))
 			{
-				if (batch.Members.Remove(fake))
+				if (batch.Members.TryGetValue(fake, out Member member))
 				{
+					batch.Members.Remove(fake);
+					fake._batchMember = null;
+					if (member.Moving)
+					{
+						batch.MovingCount--;
+						batch.MoversDirty = true;
+					}
+					else
+					{
+						batch.Urgent = true;
+					}
 					batch.BoundsDirty = true;
 					batch.Dirty = true;
-					batch.Urgent = true;
 				}
 				if (batch.Members.Count == 0) DestroyBatch(batch);
 			}
@@ -183,18 +218,13 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			SafeRemove(batch.Entity);
 			batch.Entity = null;
-			batch.MetaMeshA = null;
-			batch.MetaMeshB = null;
-			batch.UsingB = false;
-			batch.PendingHide = null;
-			batch.PendingDisplay = false;
+			batch.Statics.Reset();
+			batch.Movers.Reset();
 			batch.Material = null;
 			_batches.Remove(batch.Key);
 		}
 
-		/// <summary>Removes an entity only while it is still attached to a scene: entities whose
-		/// scene died (mission ended without a despawn) assert natively on Remove ("already
-		/// removed from its former scene") - after a scene change the old entity is simply gone.</summary>
+		/// <summary>Removes an entity only while its scene is still alive: entities whose scene died assert natively on Remove.</summary>
 		private static void SafeRemove(GameEntity entity)
 		{
 			try
@@ -208,11 +238,10 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 		private static int _pruneCursor;
+		private static int _pruneTickCounter;
+		/// <summary>Dead-member pruning is a pure safety net; it runs one batch every <see cref="PruneIntervalTicks"/> ticks.</summary>
+		private const int PruneIntervalTicks = 10;
 
-		/// <summary>Drops members whose fake died without Despawn/Leave. Despawns remove their
-		/// batch membership explicitly, so this is only a safety net and runs round-robin (one
-		/// batch per frame) instead of validating every member of every batch each frame -
-		/// at a 10k crowd the old full scan cost ~10k native IsValid calls per frame.</summary>
 		private static void PruneDeadMembers(Batch batch)
 		{
 			List<FakeAgent> dead = null;
@@ -222,7 +251,8 @@ namespace Alliance.Common.Core.FakeArmy
 				if (fake == null || !fake.IsValid)
 				{
 					(dead ??= new List<FakeAgent>()).Add(fake);
-					if (fake != null) FakeAgentImpostor.OnBatchLost(fake);
+					if (entry.Value.Moving) batch.MovingCount--;
+					if (fake != null) { fake._batchMember = null; FakeAgentImpostor.OnBatchLost(fake); }
 					batch.Dirty = true;
 				}
 			}
@@ -231,40 +261,68 @@ namespace Alliance.Common.Core.FakeArmy
 			batch.BoundsDirty = true;
 		}
 
-		/// <summary>Budgeted rebuilds + camera-drift re-yaws. Driven by FakeImpostorCache.Tick.</summary>
+		/// <summary>Budgeted rebuilds + camera-drift re-yaws in three lanes: urgent (static ghosts), movers 
+		/// (adaptive rate under a time budget, rotating order), regular (drift / membership).</summary>
 		internal static void Tick(Vec3? cameraOrigin)
 		{
 			if (_batches.Count == 0) return;
-			int regularRebuilds = 0;
+			int fullRebuilds = 0;
 			int urgentRebuilds = 0;
-			// Reused buffer: allocating the key list every frame was a per-frame GC churn.
+			int moverRebuilds = 0;
+			double moverBudgetMs = MaxMoverRebuildBudgetMs;
 			_tickKeys.Clear();
 			_tickKeys.AddRange(_batches.Keys);
+			if (_tickCursor >= _tickKeys.Count) _tickCursor = 0;
+			int startCursor = _tickCursor;
+			_tickCursor = (_tickCursor + 1) % Math.Max(1, _tickKeys.Count);
 			if (_pruneCursor >= _tickKeys.Count) _pruneCursor = 0;
-			if (_tickKeys.Count > 0 && _batches.TryGetValue(_tickKeys[_pruneCursor++], out Batch pruneBatch))
-				PruneDeadMembers(pruneBatch);
-			foreach (string key in _tickKeys)
+			if (++_pruneTickCounter >= PruneIntervalTicks)
 			{
-				if (!_batches.TryGetValue(key, out Batch batch)) continue;
+				_pruneTickCounter = 0;
+				if (_tickKeys.Count > 0 && _batches.TryGetValue(_tickKeys[_pruneCursor++], out Batch pruneBatch))
+					PruneDeadMembers(pruneBatch);
+			}
+			for (int n = 0; n < _tickKeys.Count; n++)
+			{
+				int keyIndex = (startCursor + n) % _tickKeys.Count;
+				if (!_batches.TryGetValue(_tickKeys[keyIndex], out Batch batch)) continue;
 				if (batch.Members.Count == 0) { DestroyBatch(batch); continue; }
-				// Finish the previous publish first: the old slot has now been visible for a
-				// full frame alongside the new one and can be hidden without a blank frame.
+				// Finish the previous publishes first: the old slots have had a full frame and can be hidden without a blank frame.
 				ProcessPending(batch);
-				// Ghosts first: a departed member's quad is still in the live mesh and can
-				// cover its new skeleton/quad, so these rebuilds get their own small budget.
+				// Walk animation via per-MetaMesh args: a shared Y offset slides every member from its own phase row; negative plays the gait backward.
+				if (batch.MovingCount > 0)
+				{
+					float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(batch.Key);
+					int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
+						% FakeImpostorCache.WalkFrameCount;
+					float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
+					batch.Movers.A?.SetVectorArgument2(1f, 1f, 0f, offsetW);
+					batch.Movers.B?.SetVectorArgument2(1f, 1f, 0f, offsetW);
+				}
 				if (batch.Urgent && urgentRebuilds < MaxUrgentRebuildsPerFrame)
 				{
 					Rebuild(batch);
 					urgentRebuilds++;
 					continue;
 				}
-				// View refresh: recompute each member's atlas view (and its 90 deg quad snap)
-				// once the camera moved far enough from the bake position. Merged quads cannot
-				// billboard individually, so the whole batch mesh is rebuilt on a budget.
+				if (batch.MovingCount > 0 && !batch.Dirty && batch.MoversDirty
+					&& FakeAgent.TimeSeconds() - batch.LastMoverRebuild >= FarMoverInterval(batch))
+				{
+					if (moverBudgetMs <= 0 || moverRebuilds >= MaxMoverRebuildsPerFrame) continue; // retry next frame
+					batch.DirtyFromMovers = true;
+					batch.BoundsDirty = true;
+					_moverBakeWatch.Restart();
+					Rebuild(batch);
+					moverBudgetMs -= _moverBakeWatch.Elapsed.TotalMilliseconds;
+					moverRebuilds++;
+					continue;
+				}
+				// View refresh on camera drift; no mover-dirt guard - a drift during a march just becomes a full rebuild.
 				if (cameraOrigin.HasValue)
 				{
 					if (batch.Dirty)
 					{
+						// Membership/drift dirt aims at the live camera; mover-only dirt keeps the frozen bake camera.
 						batch.PendingCameraOrigin = cameraOrigin;
 					}
 					else
@@ -278,157 +336,141 @@ namespace Alliance.Common.Core.FakeArmy
 						}
 						if (needsRebuild)
 						{
-							batch.Dirty = true;
-							batch.PendingCameraOrigin = cameraOrigin;
+							// Cheap pre-pass: skip the rebuild when the drift selects the same views (the mesh would be identical);
+							// otherwise rebase the drift anchor.
+							if (AnyViewChanged(batch, cameraOrigin.Value))
+							{
+								batch.Dirty = true;
+								batch.PendingCameraOrigin = cameraOrigin;
+							}
+							else
+							{
+								batch.BakeCameraOrigin = cameraOrigin;
+							}
 						}
 					}
 				}
-				if (!batch.Urgent && batch.Dirty && regularRebuilds < MaxRebuildsPerFrame)
+				if (!batch.Urgent && batch.Dirty && fullRebuilds < MaxRebuildsPerFrame)
 				{
 					Rebuild(batch);
-					regularRebuilds++;
+					fullRebuilds++;
 				}
 			}
 		}
 
-		/// <summary>Completes the previous publish: hide the old slot and only now hide the
-		/// members' individual quads. Both are deferred by one tick so the new slot has had a
-		/// frame to become renderable - the engine can apply visibility/mesh changes a frame
-		/// after the call, and doing both in the publish tick blinked the whole batch.</summary>
+		/// <summary>Completes the previous publishes: hides the old slots and only then the members' own quads, 
+		/// deferred one tick so the new slots have had a frame to become renderable.</summary>
 		private static void ProcessPending(Batch batch)
 		{
-			if (batch.PendingHide != null)
+			CompleteSlotPending(batch, batch.Statics, BatchPair.Statics);
+			CompleteSlotPending(batch, batch.Movers, BatchPair.Movers);
+		}
+
+		private static void CompleteSlotPending(Batch batch, SlotPair slots, BatchPair pair)
+		{
+			if (slots.PendingHide != null)
 			{
-				try { batch.PendingHide.SetVisibilityMask(0); }
+				try { slots.PendingHide.SetVisibilityMask(0); }
 				catch (Exception ex) { Log($"[FakeImpostorBatch] hiding the previous slot failed ({ex.Message}).", LogLevel.Debug); }
-				batch.PendingHide = null;
+				slots.PendingHide = null;
 			}
-			if (batch.PendingDisplay)
+			if (slots.PendingDisplay)
 			{
-				batch.PendingDisplay = false;
-				// Only members contained in the published mesh may hide their own quads; a
-				// member that joined after the last rebuild stays individual until the next
-				// rebuild includes it.
+				slots.PendingDisplay = false;
 				foreach (Member member in batch.Members.Values)
-					if (member.Included) FakeAgentImpostor.OnBatchDisplayed(member.Fake);
+				{
+					if (member.IncludedPair == pair) FakeAgentImpostor.OnBatchDisplayed(member.Fake);
+				}
 			}
 		}
 
-		/// <summary>One-line batch state for the benchmark perf log (Debug builds only:
-		/// callers gate it behind a log level). Members and backlog show whether rebuilds are
-		/// settling; the counters show lifetime churn.</summary>
+		/// <summary>Benchmark cost bisection toggle: hides/shows every batch mesh and re-marks all batches dirty.</summary>
+		public static void SetHiddenForDiagnostics(bool hidden)
+		{
+			if (_hiddenForDiagnostics == hidden) return;
+			_hiddenForDiagnostics = hidden;
+			foreach (Batch batch in _batches.Values)
+			{
+				ApplyDiagnosticsMask(batch.Statics);
+				ApplyDiagnosticsMask(batch.Movers);
+				if (!hidden) batch.Dirty = true;
+			}
+		}
+
+		private static void ApplyDiagnosticsMask(SlotPair slots)
+		{
+			if (_hiddenForDiagnostics)
+			{
+				slots.A?.SetVisibilityMask(0);
+				slots.B?.SetVisibilityMask(0);
+				return;
+			}
+			// Re-show ONLY the current slot: the other is the stale double-buffer slot kept masked off.
+			slots.Current?.SetVisibilityMask(FakeAgentImpostor.ImpostorShadowVisibilityMask);
+		}
+
 		public static string GetDiagnostics()
 		{
-			int members = 0, dirty = 0, urgent = 0, pending = 0;
+			int members = 0, movers = 0, dirty = 0, urgent = 0, pending = 0;
 			foreach (Batch batch in _batches.Values)
 			{
 				members += batch.Members.Count;
+				movers += batch.MovingCount;
 				if (batch.Dirty) dirty++;
 				if (batch.Urgent) urgent++;
-				if (batch.PendingHide != null || batch.PendingDisplay) pending++;
+				if (batch.Statics.PendingHide != null || batch.Statics.PendingDisplay
+					|| batch.Movers.PendingHide != null || batch.Movers.PendingDisplay) pending++;
 			}
-			return $"{_batches.Count} batches/{members} impostors (dirty {dirty}, urgent {urgent}, pending {pending}), rebuilds {_rebuildCount} (urgent {_urgentRebuildCount})";
+			return $"{_batches.Count} batches/{members} impostors ({movers} moving) (dirty {dirty}, urgent {urgent}, pending {pending}), rebuilds {_rebuildCount} (urgent {_urgentRebuildCount}, mover {_moverRebuildCount})";
 		}
 
-		/// <summary>Rebuilds the batch mesh: one entity at the world origin, quads in world
-		/// coordinates (each member keeps its own position, facing and size). The entity,
-		/// material and two MetaMeshes are created once and reused; each rebuild writes the new
-		/// generation into the currently hidden slot, then swaps visibility masks. Batched fakes
-		/// are standing still, so every quad samples the captured idle pose.</summary>
+		private static bool AnyViewChanged(Batch batch, Vec3 camera)
+		{
+			foreach (Member member in batch.Members.Values)
+			{
+				int view = FakeImpostorCache.GetViewIndex(member.Heading, member.Origin, camera);
+				if (view != member.View) return true;
+			}
+			return false;
+		}
+
+		/// <summary>Distance-adaptive re-bake interval for the movers pair: distant movers re-bake proportionally less often 
+		/// (bounded by <see cref="MoverRebuildInterval"/> and 250 ms).</summary>
+		private static float FarMoverInterval(Batch batch)
+		{
+			float nearestDist = (float)Math.Sqrt(batch.MoverMinDistSq);
+			float interval = nearestDist * 0.0008f;
+			return Math.Max(Math.Min(interval, 0.25f), MoverRebuildInterval);
+		}
+
+		/// <summary>Rebuilds the batch meshes: one entity, quads in world coordinates; the entity, material and slot pairs are created once and reused. 
+		/// A mover-only bake rebuilds only the movers pair and keeps the frozen bake camera.</summary>
 		private static void Rebuild(Batch batch)
 		{
-			// Validate BEFORE clearing the flags: a return after clearing them would leave the
-			// batch permanently un-rebuildable under Tick's `Dirty/Urgent` gates.
+			// Validate BEFORE clearing the flags: a return after clearing them would leave the batch permanently un-rebuildable.
 			if (batch.Members.Count == 0) { DestroyBatch(batch); return; }
 			if (batch.Scene == null) { LogRefusalOnce("batch scene lost"); return; }
+			bool moversOnly = batch.DirtyFromMovers;
 			bool wasUrgent = batch.Urgent;
 			batch.Dirty = false;
 			batch.Urgent = false;
+			batch.DirtyFromMovers = false;
+			batch.MoversDirty = false;
+			batch.LastMoverRebuild = FakeAgent.TimeSeconds();
 			try
 			{
-				// Same material as the individual impostor quads: a copy of the working
-				// transparent gold-pile pbr resource with the batch atlas in DiffuseMap. One
-				// shared recipe keeps batches and individual quads visually identical.
+				// Same material recipe as the individual impostor quads, with the texture-scaler branch enabled
+				// for the movers' walk args (statics carry identity args).
 				if (batch.Material == null)
 				{
-					Material material = FakeAgentImpostor.CreateImpostorMaterial(textureScalers: false);
+					Material material = FakeAgentImpostor.CreateImpostorMaterial(textureScalers: true);
 					material.SetTexture(Material.MBTextureType.DiffuseMap, batch.Texture);
 					batch.Material = material;
 				}
 
-				// Build the replacement geometry BEFORE touching any live slot, so a builder
-				// failure leaves the previous mesh visible instead of an empty batch.
-				MeshBuilder builder = new MeshBuilder();
-				Vec3? camera = batch.PendingCameraOrigin ?? batch.BakeCameraOrigin;
-				foreach (Member member in batch.Members.Values)
-				{
-					// Heading-locked quads: each impostor's quad keeps the fake's heading and
-					// snaps 90 deg to the atlas view chosen for the current camera, so the quad
-					// and the Lod1 skeleton face the same direction. A merged mesh cannot
-					// billboard per vertex, and continuous camera-facing yaw made the silhouette
-					// pivot while the texture only changed at 45 deg boundaries. The view is
-					// recomputed on every rebuild (camera drift / membership change).
-					int view = 0;
-					if (camera.HasValue)
-					{
-						view = FakeImpostorCache.GetViewIndex(member.Heading, member.Origin, camera.Value);
-					}
-					// The per-view bake rotates by the sector angle (2pi / ViewCount = 45deg
-					// with 8 views) - matching the capture's rotation steps exactly, or the
-					// batch quads present their edge to the camera (2x over-rotation with the
-					// intermediate views).
-					member.Yaw = member.Heading - view * (2f * (float)Math.PI / FakeImpostorCache.ViewCount);
-					AddQuad(builder, member.Origin, member.Yaw, member.Width, member.Height, view);
-					member.Included = true;
-				}
-				batch.BakeCameraOrigin = camera;
-				batch.PendingCameraOrigin = null;
-				Mesh mesh = builder.Finalize();
-				mesh.SetMaterial(batch.Material);
-
-				if (batch.Entity == null || !batch.Entity.WeakEntity.IsValid)
-				{
-					SafeRemove(batch.Entity);
-					batch.MetaMeshA = null;
-					batch.MetaMeshB = null;
-					batch.UsingB = false;
-					batch.PendingHide = null;
-					batch.PendingDisplay = false;
-					batch.BoundsDirty = true;
-					batch.Entity = GameEntity.CreateEmpty(batch.Scene, true, false, false);
-					batch.Entity.Name = "FakeImpostorBatch";
-					batch.Entity.EntityFlags |= EntityFlags.DontSaveToScene;
-					batch.Entity.SetVisibilityExcludeParents(true);
-				}
-				if (batch.MetaMeshA == null || !batch.MetaMeshA.IsValid)
-				{
-					batch.MetaMeshA = MetaMesh.CreateMetaMesh("FakeImpostorBatch_" + batch.Key + "_A");
-					batch.Entity.AddMultiMesh(batch.MetaMeshA);
-					batch.MetaMeshA.SetVisibilityMask(0);
-				}
-				if (batch.MetaMeshB == null || !batch.MetaMeshB.IsValid)
-				{
-					batch.MetaMeshB = MetaMesh.CreateMetaMesh("FakeImpostorBatch_" + batch.Key + "_B");
-					batch.Entity.AddMultiMesh(batch.MetaMeshB);
-					batch.MetaMeshB.SetVisibilityMask(0);
-				}
-				// Publish the new generation in the hidden slot. The old slot is hidden one
-				// tick LATER (ProcessPending): engine visibility/mesh updates can take effect a
-				// frame after the call, and hiding both slots on the publish tick made the whole
-				// batch blink for one frame at every re-aim.
-				MetaMesh hidden = batch.UsingB ? batch.MetaMeshA : batch.MetaMeshB;
-				MetaMesh visible = batch.UsingB ? batch.MetaMeshB : batch.MetaMeshA;
-				hidden.ClearMeshes();
-				hidden.AddMesh(mesh);
-				// Prepare GPU buffers for the slot being published; it is visible this frame
-				// (the old slot stays visible too until the next tick), so a deferred upload
-				// must not leave the batch empty.
-				hidden.PreloadForRendering();
-				hidden.SetVisibilityMask(FakeAgentImpostor.ImpostorShadowVisibilityMask);
-				if (visible.MeshCount > 0) batch.PendingHide = visible;
-				else visible.SetVisibilityMask(0);
-				batch.PendingDisplay = true;
-				batch.UsingB = !batch.UsingB;
+				// Build the replacement geometry BEFORE touching any live slot, so a builder failure leaves the previous mesh visible.
+				if (!moversOnly) RebuildSlot(batch, batch.Statics, BatchPair.Statics);
+				RebuildSlot(batch, batch.Movers, BatchPair.Movers);
 				if (batch.BoundsDirty)
 				{
 					batch.Entity.RecomputeBoundingBox();
@@ -436,6 +478,7 @@ namespace Alliance.Common.Core.FakeArmy
 				}
 				_rebuildCount++;
 				if (wasUrgent) _urgentRebuildCount++;
+				if (moversOnly) _moverRebuildCount++;
 			}
 			catch (Exception ex)
 			{
@@ -445,31 +488,196 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>World-space quad standing on the ground at origin, facing yaw (same vertex
-		/// layout as the individual impostor quad: corners span X/Z, v=1 at the top) and
-		/// sampling the given view of the captured idle pose in the impostor atlas.</summary>
-		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view)
+		/// <summary>Shared mesh builder; Finalize() clears its lists, so sequential reuse is safe (all bakes run on the game thread).</summary>
+		private static readonly MeshBuilder _builder = new MeshBuilder();
+
+		/// <summary>Rebuilds ONE mesh pair, then the double-buffered publish; an empty member set hides both slots. 
+		/// The MetaMesh vector args are RE-APPLIED after the publish (replacing the mesh content resets them).</summary>
+		private static void RebuildSlot(Batch batch, SlotPair slots, BatchPair pair)
 		{
-			Mat3 rotation = Mat3.Identity;
-			rotation.ApplyEulerAngles(new Vec3(0f, 0f, yaw));
-			// The view rectangle maps the quad's full 0..1 UVs into one atlas tile (the same
-			// transform the capture-side composition used).
-			FakeImpostorCache.GetViewUv(view, out float uMin, out float uMax, out float vMin, out float vMax);
-			// U runs from the +X corner to the -X corner: a viewer facing the quad (normal +Y) has
-			// +X on their LEFT, so u=0 must sit there or the texture reads mirrored (the Lod1
-			// reference rows made it visible).
-			Vec3 normal = FakeAgentImpostor.GetQuadNormal(yaw);
-			int c0 = AddCorner(builder, origin, rotation, normal, -width / 2f, height, uMax, vMax);
-			int c1 = AddCorner(builder, origin, rotation, normal, width / 2f, height, uMin, vMax);
-			int c2 = AddCorner(builder, origin, rotation, normal, width / 2f, 0f, uMin, vMin);
-			int c3 = AddCorner(builder, origin, rotation, normal, -width / 2f, 0f, uMax, vMin);
+			bool statics = pair == BatchPair.Statics;
+			MeshBuilder builder = _builder;
+			Vec3? camera = batch.PendingCameraOrigin ?? batch.BakeCameraOrigin;
+			int quads = 0;
+			float nearestDistSq = float.MaxValue;
+			foreach (Member member in batch.Members.Values)
+			{
+				// statics pass skips movers, movers pass skips statics; a member excluded from this mesh must not be hidden by its next publish either.
+				if (member.Moving == statics)
+				{
+					if (member.IncludedPair == pair) member.IncludedPair = BatchPair.None;
+					continue;
+				}
+				// Heading-locked quads: the quad keeps the fake's heading and snaps to the atlas view chosen for the camera
+				// (rotation matches the capture's steps, or the quad presents its edge).
+				int view = 0;
+				if (camera.HasValue)
+				{
+					view = FakeImpostorCache.GetViewIndex(member.Heading, member.Origin, camera.Value);
+				}
+				member.Yaw = member.Heading - view * (2f * (float)Math.PI / FakeImpostorCache.ViewCount);
+				member.View = view;
+				// Statics bake the idle tile; movers bake their own phase row so the shared Y offset keeps phases desynced
+				// (a uniform pose would lockstep the crowd).
+				int poseRow = statics ? FakeImpostorCache.IdleFrame : member.PhaseRow;
+				AddQuad(builder, member.Origin, member.Yaw, member.Width, member.Height, view, poseRow);
+				member.IncludedPair = pair;
+				quads++;
+				if (!statics && camera.HasValue)
+				{
+					Vec3 toCam = member.Origin - camera.Value;
+					toCam.z = 0f;
+					float dSq = toCam.LengthSquared;
+					if (dSq < nearestDistSq) nearestDistSq = dSq;
+				}
+			}
+			if (!statics) batch.MoverMinDistSq = nearestDistSq == float.MaxValue ? 2025f : nearestDistSq;
+
+			if (batch.Entity == null || !batch.Entity.WeakEntity.IsValid)
+			{
+				SafeRemove(batch.Entity);
+				batch.Statics.Reset();
+				batch.Movers.Reset();
+				batch.BoundsDirty = true;
+				batch.Entity = GameEntity.CreateEmpty(batch.Scene, true, false, false);
+				batch.Entity.Name = "FakeImpostorBatch";
+				batch.Entity.EntityFlags |= EntityFlags.DontSaveToScene;
+				batch.Entity.SetVisibilityExcludeParents(true);
+			}
+			if (slots.A == null || !slots.A.IsValid)
+			{
+				slots.A = MetaMesh.CreateMetaMesh("FakeImpostorBatch_" + batch.Key + (statics ? "_S_A" : "_M_A"));
+				batch.Entity.AddMultiMesh(slots.A);
+				slots.A.SetVisibilityMask(0);
+				// Identity args: the material runs the texture-scaler branch, and unset args would collapse the baked absolute UVs to a point
+				// (UV' = UV * (x,y) + (z,w)).
+				slots.A.SetVectorArgument2(1f, 1f, 0f, 0f);
+			}
+			if (slots.B == null || !slots.B.IsValid)
+			{
+				slots.B = MetaMesh.CreateMetaMesh("FakeImpostorBatch_" + batch.Key + (statics ? "_S_B" : "_M_B"));
+				batch.Entity.AddMultiMesh(slots.B);
+				slots.B.SetVisibilityMask(0);
+				slots.B.SetVectorArgument2(1f, 1f, 0f, 0f);
+			}
+			if (quads == 0)
+			{
+				slots.A.SetVisibilityMask(0);
+				slots.B.SetVisibilityMask(0);
+				slots.PendingHide = null;
+				slots.PendingDisplay = false;
+				return;
+			}
+			Mesh mesh = builder.Finalize();
+			mesh.SetMaterial(batch.Material);
+
+			// Publish into the hidden slot; the old slot is hidden one tick LATER (engine visibility changes can lag a frame).
+			MetaMesh hidden = slots.UsingB ? slots.A : slots.B;
+			MetaMesh visible = slots.UsingB ? slots.B : slots.A;
+			hidden.ClearMeshes();
+			hidden.AddMesh(mesh);
+			// Prepare GPU buffers for the slot being published; it is visible this frame, so a deferred upload must not leave the batch empty.
+			hidden.PreloadForRendering();
+			hidden.SetVisibilityMask(_hiddenForDiagnostics ? 0 : FakeAgentImpostor.ImpostorShadowVisibilityMask);
+			if (visible.MeshCount > 0) slots.PendingHide = visible;
+			else visible.SetVisibilityMask(0);
+			slots.PendingDisplay = true;
+			slots.UsingB = !slots.UsingB;
+			// Re-apply the vector args AFTER the mesh swap (replacing the mesh content resets them).
+			if (statics)
+			{
+				hidden.SetVectorArgument2(1f, 1f, 0f, 0f);
+			}
+			else
+			{
+				float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(batch.Key);
+				int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
+					% FakeImpostorCache.WalkFrameCount;
+				float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
+				hidden.SetVectorArgument2(1f, 1f, 0f, offsetW);
+				visible.SetVectorArgument2(1f, 1f, 0f, offsetW);
+			}
+		}
+
+		/// <summary>The walk pose a fake's member currently displays (baked row advanced by the shared args clock); 
+		/// -1 when the fake has no member record.</summary>
+		internal static int GetDisplayedWalkPose(FakeAgent fake)
+		{
+			Member member = fake?._batchMember;
+			if (member == null) return -1;
+			float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(member.Owner.Key);
+			int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
+				% FakeImpostorCache.WalkFrameCount;
+			return ((member.PhaseRow - delta) % FakeImpostorCache.WalkFrameCount + FakeImpostorCache.WalkFrameCount)
+				% FakeImpostorCache.WalkFrameCount;
+		}
+
+		/// <summary>Flags a fake's member as moving (called from MoveTo); one urgent rebuild moves it from the statics to the movers pair.</summary>
+		internal static void OnMemberStartMove(FakeAgent fake)
+		{
+			Member member = fake?._batchMember;
+			if (member == null || member.Moving) return;
+			member.Moving = true;
+			member.Owner.MovingCount++;
+			member.Owner.Dirty = true;
+			member.Owner.Urgent = true;
+		}
+
+		/// <summary>Flags a fake's member as arrived: it re-bakes into the statics pair through the regular budget; the fake stays batched.</summary>
+		internal static void OnMemberStopMove(FakeAgent fake)
+		{
+			Member member = fake?._batchMember;
+			if (member == null || !member.Moving) return;
+			member.Moving = false;
+			member.Owner.MovingCount--;
+			member.Owner.MoversDirty = true;
+			member.Owner.Dirty = true;
+			member.Owner.BoundsDirty = true;
+		}
+
+		/// <summary>Per-tick sync of a batched mover through the cached member record; the walk POSE is not synced (animated via the movers' args). 
+		/// Static members are skipped.</summary>
+		internal static void UpdateMovingMember(FakeAgent fake)
+		{
+			Member member = fake?._batchMember;
+			if (member == null || !member.Moving) return;
+			Batch batch = member.Owner;
+			Vec3 origin = fake._frame.origin;
+			if (member.Origin.x != origin.x || member.Origin.y != origin.y || member.Origin.z != origin.z)
+			{
+				member.Origin = origin;
+				batch.MoversDirty = true;
+			}
+			if (fake._headingCacheDirty)
+			{
+				// CachedHeadingYaw recomputes and clears the flag.
+				member.Heading = fake.CachedHeadingYaw;
+				batch.MoversDirty = true;
+			}
+		}
+
+		/// <summary>World-space quad on the ground at origin facing yaw, sampling the given view/pose tile 
+		/// (same vertex layout as the individual impostor quad).</summary>
+		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view, int pose)
+		{
+			FakeImpostorCache.GetTileUv(view, pose, out float uMin, out float uMax, out float vMin, out float vMax);
+			float cos = (float)Math.Cos(yaw);
+			float sin = (float)Math.Sin(yaw);
+			// Vertex normal: a 50/50 blend of the quad's face direction and world-up (GetQuadNormal's trig inlined).
+			Vec3 normal = new Vec3(-sin * 0.5f, cos * 0.5f, 0.8660254f);
+			float halfWidth = width / 2f;
+			// U runs from the +X corner to the -X corner: a viewer facing the quad has +X on their LEFT, else the texture reads mirrored.
+			int c0 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, height, uMax, vMax);
+			int c1 = AddCorner(builder, origin, cos, sin, normal, halfWidth, height, uMin, vMax);
+			int c2 = AddCorner(builder, origin, cos, sin, normal, halfWidth, 0f, uMin, vMin);
+			int c3 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, 0f, uMax, vMin);
 			builder.AddFace(c0, c1, c2);
 			builder.AddFace(c0, c2, c3);
 		}
 
-		private static int AddCorner(MeshBuilder builder, Vec3 origin, Mat3 rotation, Vec3 normal, float x, float z, float u, float v)
+		private static int AddCorner(MeshBuilder builder, Vec3 origin, float cos, float sin, Vec3 normal, float x, float z, float u, float v)
 		{
-			Vec3 world = origin + rotation.TransformToParent(new Vec3(x, 0f, z));
+			Vec3 world = new Vec3(origin.x + x * cos, origin.y + x * sin, origin.z + z);
 			return builder.AddFaceCorner(world, normal, new Vec2(u, v), 0xFFFFFFFF);
 		}
 

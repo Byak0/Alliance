@@ -6,8 +6,8 @@ using TaleWorlds.TwoDimension;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>Serves the capture render target of the agent currently being cooked to the
-	/// bake overlay's preview widget (referenced by name from the prefab).</summary>
+	/// <summary>Serves the capture render target of the agent currently being cooked to the bake 
+	/// overlay's preview widget (referenced by name from the prefab).</summary>
 	public class ImpostorBakeTextureProvider : TextureProvider
 	{
 		private TaleWorlds.Engine.Texture _engineTexture;

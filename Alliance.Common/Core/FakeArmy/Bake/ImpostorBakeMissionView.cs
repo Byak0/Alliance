@@ -8,11 +8,8 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>
-	/// Full-screen loading overlay of the bake mission (same movie pattern as
-	/// GameModeMenuView / CinematicView). Opened explicitly by ImpostorBakeMissions - NOT
-	/// [DefaultView], so regular missions are never touched.
-	/// </summary>
+	/// <summary>Full-screen loading overlay of the bake mission (same movie pattern as GameModeMenuView / CinematicView); 
+	/// opened explicitly by ImpostorBakeMissions, not [DefaultView], so regular missions are never touched.</summary>
 	public class ImpostorBakeMissionView : MissionView
 	{
 		private GauntletLayer _layer;

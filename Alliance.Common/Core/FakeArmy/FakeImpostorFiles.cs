@@ -10,20 +10,16 @@ using Path = System.IO.Path;
 #if !SERVER
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>
-	/// Impostor textures. They are stored in the module's own Impostors folder;
-	/// The engine's texture loader can only reads copies from specific folders, so we
-	/// also copy them to a ProgramData folder.
-	/// </summary>
+	/// <summary>Impostor textures, stored in the module's own Impostors folder; the engine texture loader only reads specific folders, 
+	/// so copies also go to a staging (ProgramData) folder.</summary>
 	internal static class FakeImpostorFiles
 	{
-		private const string Version = "2";
+		private const string Version = "3";
 
 		private static readonly Dictionary<string, float> _frameHeightByKey = new Dictionary<string, float>(StringComparer.Ordinal);
 
 		internal static string GetImpostorDirectory()
 		{
-			// Module's own Impostors folder
 			string assemblyDirectory = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
 			string moduleDirectory = Path.GetFullPath(Path.Combine(assemblyDirectory, "..", ".."));
 			string directory = Path.Combine(moduleDirectory, "Impostors");
@@ -39,7 +35,6 @@ namespace Alliance.Common.Core.FakeArmy
 
 		internal static string ViewDumpPath(string key, int view, int pose) => StorePath(SafeFileName(key) + "_" + Version + "_v" + view + "_f" + pose + ".png");
 
-		/// <summary>True when the file exists and is not a partial async dump (checks the PNG signature).</summary>
 		internal static bool IsCompletePng(string path)
 		{
 			try
@@ -67,9 +62,8 @@ namespace Alliance.Common.Core.FakeArmy
 			catch { }
 		}
 
-		/// <summary>Composes the transparent atlas from the per-view, per-pose dumps when every
-		/// tile file is complete. Tile layout: views as columns, poses as rows - the grid the
-		/// quad UVs expect. Incomplete dumps are left for the normal retry path.</summary>
+		/// <summary>Composes the transparent atlas from the per-view, per-pose dumps once every tile file is complete 
+		/// (idle column on the left, walk phases as rows); incomplete dumps are left for the retry path.</summary>
 		internal static void ComposeAtlases(string key)
 		{
 			List<string> tilePaths = new List<string>(FakeImpostorCache.ViewCount * FakeImpostorCache.FrameCount);
@@ -77,7 +71,7 @@ namespace Alliance.Common.Core.FakeArmy
 				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
 					tilePaths.Add(ViewDumpPath(key, view, pose));
 			if (tilePaths.TrueForAll(IsCompletePng))
-				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.FrameCount, FakeImpostorCache.SwapRedBlueCaptures);
+				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.WalkFrameCount, FakeImpostorCache.TileWidth, FakeImpostorCache.TileHeight, FakeImpostorCache.SwapRedBlueCaptures);
 		}
 
 		internal static void SaveFrameHeight(string key, float height)
@@ -99,24 +93,22 @@ namespace Alliance.Common.Core.FakeArmy
 			catch { return false; }
 		}
 
-		/// <summary>World height covered by the impostor texture of a key (quads of that key are
-		/// sized to it). Falls back to the authored quad framing before the first capture.</summary>
+		/// <summary>World height covered by the impostor texture of a key (quads of that key are sized to it); 
+		/// falls back to the authored quad framing before the first capture.</summary>
 		internal static float GetFrameHeight(string key, bool mounted)
 		{
 			if (key != null && _frameHeightByKey.TryGetValue(key, out float height)) return height;
 			return mounted ? FakeAgentImpostor.ImpostorMountedHeight : FakeAgentImpostor.ImpostorHeight;
 		}
 
-		/// <summary>Stored frame height of a key (sidecar value only), 0 when unknown. Unlike
-		/// GetFrameHeight it never falls back to the authored quad framing.</summary>
+		/// <summary>Stored frame height of a key (sidecar value only, 0 when unknown) - never falls back to the authored quad framing.</summary>
 		internal static float GetStoredFrameHeight(string key)
 		{
 			return key != null && _frameHeightByKey.TryGetValue(key, out float height) ? height : 0f;
 		}
 
-		/// <summary>Engine-visible staging folder for THIS host
-		/// (ProgramData/ModuleName/Impostors, PlatformFileType.Application). Host-specific so
-		/// the game and the editor never fight over the same files.</summary>
+		/// <summary>Engine-visible staging folder for THIS host (ProgramData/ModuleName/Impostors, Application-rooted); 
+		/// host-specific so the game and the editor never fight over the same files.</summary>
 		internal static bool TryGetStagingFolder(out PlatformDirectoryPath stagingFolder)
 		{
 			stagingFolder = default;

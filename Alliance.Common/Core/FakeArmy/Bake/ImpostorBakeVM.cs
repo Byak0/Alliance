@@ -10,12 +10,8 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>
-	/// Data source for the bake overlay (ImpostorBakeOverlay prefab). The prefab replicates
-	/// the native LoadingWindow.xml structure, so the VM provides the bindings it expects
-	/// (title, game mode, MP flags...) plus the bake progress. The view polls Tick each
-	/// frame - polling a static controller is simpler than a callback web.
-	/// </summary>
+	/// <summary>Data source for the bake overlay (ImpostorBakeOverlay prefab): 
+	/// the bindings the native LoadingWindow-based structure expects, plus the bake progress.</summary>
 	public class ImpostorBakeVM : ViewModel
 	{
 		private bool _visible;
@@ -36,7 +32,6 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 		[DataSourceProperty]
 		public bool Enabled { get => _enabled; set { if (value != _enabled) { _enabled = value; OnPropertyChangedWithValue(value); } } }
 
-		/// <summary>MP look (watercolour frame + text background).</summary>
 		[DataSourceProperty]
 		public bool IsMultiplayer { get => _isMultiplayer; set { if (value != _isMultiplayer) { _isMultiplayer = value; OnPropertyChangedWithValue(value); } } }
 
@@ -52,27 +47,23 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 		[DataSourceProperty]
 		public string ProgressText { get => _progressText; set { if (value != _progressText) { _progressText = value; OnPropertyChangedWithValue(value); } } }
 
-		/// <summary>Fill bar width in px of the fixed 480 px progress column (Gauntlet has no
-		/// percentage width policy). FLOAT: the widget's SuggestedWidth setter receives the
-		/// value through reflection and rejects ints.</summary>
+		/// <summary>Fill bar width in px of the fixed 480 px progress column 
+		/// (float: the widget's SuggestedWidth setter rejects ints).</summary>
 		[DataSourceProperty]
 		public float ProgressWidth { get => _progressWidth; set { if (!value.Equals(_progressWidth)) { _progressWidth = value; OnPropertyChangedWithValue(value); } } }
 
-		/// <summary>Hides the agent preview (and its black placeholder) until the first capture
-		/// render target exists.</summary>
+		/// <summary>Hides the agent preview (and its black placeholder) until the first capture render target exists.</summary>
 		[DataSourceProperty]
 		public bool CapturePreviewVisible { get => _capturePreviewVisible; set { if (value != _capturePreviewVisible) { _capturePreviewVisible = value; OnPropertyChangedWithValue(value); } } }
 
-		/// <summary>Agent preview size, scaled by the captured agent's race scale (mounted/big
-		/// races render bigger). Base 120x240.</summary>
+		/// <summary>Agent preview size, scaled by the captured agent's race scale (base 120x240).</summary>
 		[DataSourceProperty]
 		public float PreviewWidth { get => _previewWidth; set { if (!value.Equals(_previewWidth)) { _previewWidth = value; OnPropertyChangedWithValue(value); } } }
 
 		[DataSourceProperty]
 		public float PreviewHeight { get => _previewHeight; set { if (!value.Equals(_previewHeight)) { _previewHeight = value; OnPropertyChangedWithValue(value); } } }
 
-		/// <summary>Sprite part of the ui_loading category, overridden by the Alliance module's
-		/// own art (AssetSources/ui, same-name asset override).</summary>
+		/// <summary>Sprite part of the ui_loading category, overridden by the Alliance module's own art (same-name asset override).</summary>
 		[DataSourceProperty]
 		public string LoadingImageName => "loading_01";
 
@@ -98,10 +89,9 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			PreviewHeight = 240f * FakeImpostorCaptureScene.LastModelRaceScale * bonusScale;
 		}
 
-		/// <summary>The native loading window loads its ui_loading sheets lazily through its
-		/// own VM delegate, which never runs on hosts where the native window was not enabled
-		/// (the modding kit's boot): sprite loading_01 then renders nothing. Load sheet 1 the
-		/// same way the native delegate does; no-op once resident.</summary>
+		/// <summary>The native loading window loads its ui_loading sheets lazily through a delegate 
+		/// that never runs where the native window was not enabled (kit boot); 
+		/// load sheet 1 the same way, no-op once resident.</summary>
 		private static void PrimeLoadingSheets()
 		{
 			if (_sheetPrimed) return;

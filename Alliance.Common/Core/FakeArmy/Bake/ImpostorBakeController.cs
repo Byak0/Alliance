@@ -4,11 +4,7 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>
-	/// Lifecycle + progress of an impostor-bake session, shared by both host paths (kit bake mission and MP lobby bake): 
-	/// hosts enqueue keys into FakeImpostorCache, call Start, Tick every frame and react to Finished. 
-	/// Completed only moves forward: the capture pipeline legitimately re-queues keys (retries, recaptures), so the outstanding count fluctuates.
-	/// </summary>
+	/// <summary>Lifecycle + progress of an impostor-bake session shared by both host paths (kit bake mission and MP lobby bake); Completed only moves forward since the capture pipeline legitimately re-queues keys.</summary>
 	public static class ImpostorBakeController
 	{
 		private enum Phase { Idle, Running, Finished }
@@ -21,26 +17,21 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 		private static float _timeoutSeconds;
 
 		private const float DrainGraceSeconds = 1.5f;
-		/// <summary>Session timeout = floor + budget per expected key. A v2 atlas is 272
-		/// renders, so a fixed cap stranded partial bakes; a per-key budget is a stall guard,
-		/// not a progress estimate.</summary>
+		/// <summary>Session timeout = floor + budget per expected key (stall guard, not a progress estimate).</summary>
 		public const float DefaultTimeoutSeconds = 300f;
 		public const float PerKeyTimeoutSeconds = 20f;
 
 		// Polled by ImpostorBakeVM.
 		public static bool Active => _phase == Phase.Running;
 		public static bool IsMultiplayer => IsMpSession;
-		/// <summary>MP sessions cannot be skipped (players would join servers on an un-baked
-		/// cache); kit sessions can (End key, see the mission behavior).</summary>
+		/// <summary>MP sessions cannot be skipped; kit sessions can (End key, see the mission behavior).</summary>
 		public static bool IsMpSession { get; private set; }
 		public static int Total => _total;
 		public static int Completed => _completed;
 		public static string CurrentKey { get; private set; } = "";
-		/// <summary>Set once the session drained, timed out or was force-ended.</summary>
 		public static bool Finished => _phase == Phase.Finished;
 		public static string FinishReason { get; private set; } = "";
 
-		/// <summary>Marks the session as an MP bake (lobby trigger, before Start).</summary>
 		public static void MarkMultiplayerSession() => IsMpSession = true;
 
 		public static void Start(int total, float timeoutSeconds = -1f)
@@ -85,7 +76,6 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			}
 		}
 
-		/// <summary>Forces the session end (host teardown).</summary>
 		public static void End(string reason)
 		{
 			if (_phase == Phase.Finished && FinishReason == reason) return;

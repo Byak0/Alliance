@@ -10,12 +10,7 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>
-	/// Kit-path host for the impostor bake mission: creates a Game at the initial menu (no
-	/// Game exists there yet) and opens the bake mission straight away (no troop selection,
-	/// mirroring the benchmark's game manager). Only the MP lobby path skips this class - it
-	/// opens the mission inside the already-running MP game.
-	/// </summary>
+	/// <summary>Kit-path host for the impostor bake mission: creates a Game at the initial menu (none exists there yet) and opens the bake mission straight away.</summary>
 	public class ImpostorBakeGameManager : MBGameManager
 	{
 		protected override void DoLoadingForGameManager(GameManagerLoadingSteps gameManagerLoadingStep, out GameManagerLoadingSteps nextStep)
@@ -69,8 +64,7 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 	/// <summary>Opens the bake mission (kit game-manager path and MP lobby path share it).</summary>
 	public static class ImpostorBakeMissions
 	{
-		/// <summary>Tiny native scene: instant load, no armies/deployment - the bake only needs
-		/// a render pump and a screen for the overlay (MP battle maps assert on deployment).</summary>
+		/// <summary>Tiny native scene: instant load, no armies/deployment (MP battle maps assert on deployment).</summary>
 		internal const string SceneId = "character_menu_new";
 
 		public static void OpenBakeMission()

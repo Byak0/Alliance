@@ -12,12 +12,22 @@ A `FakeAgent` renders at one of three tiers (see `FakeAgent.FakeAgentTier`):
 | Tier | What it is | Cost |
 |---|---|---|
 | Lod0 | Native body generator on an animation-bound skeleton: face morphs, skin tone, hair/beard, culture colors | Most expensive; client only, requires a Game (FaceGen); currently disabled by the auto-LOD (FaceGen asserts in live missions) |
-| Lod1 | Raw skeleton wearing body/clothing meshes + rigid weapons on hand/holster bones. No morph key | Moderate; unlimited |
+| Lod1 | Raw skeleton wearing body/clothing meshes + rigid weapons on hand/holster bones. No morph key | Moderate; budget-capped by the auto-LOD |
 | Lod2 | Heading-locked textured billboard (rider + mount) fed by a pre-generated texture atlas | One mesh + one draw call; for distant agents and very large crowds |
 
 Tiering is chosen at creation (`tier:` constructor parameter), switched at runtime through
 `FakeAgent.SetTier`, and managed automatically per camera distance for opt-in fakes
-(`autoTier: true`) by `FakeAgentTierManager` (Lod0 < 18 m, Lod1 < 55 m, budgeted, frame-sliced).
+(`autoTier: true`) by `FakeAgentTierManager` (Lod0 < 18 m, Lod1 < 30 m, 400 unpinned Lod1
+budget — pinned heroes/banner bearers render on top of it, frame-sliced; a just-switched
+fake cannot re-switch for 2 s — cooldown on BOTH directions;
+the ring follows the camera CONTINUOUSLY under a small per-frame apply budget (2 ms,
+nearest-first, ≤64 tier changes queued per scan) so runs don't strand the player amid
+billboards and stops don't pop the ring in one burst; switching freezes only as a safety
+net for fly-camera speeds > ~12 m/s).
+Heroes/banner bearers are pinned to Lod1 inside a 60 m radius; beyond it they demote to
+Lod2 once their impostor atlas exists (no atlas -> stay Lod1, never invisible). The frame
+is render-bound by skinned skeletons (~5 µs each at crowd scale), so the Lod1 budget is
+the main fidelity/FPS knob.
 
 ## Files
 
@@ -66,7 +76,7 @@ it. The RT preserves that alpha through postfx (verified: dumped alpha is strict
 0 background / 255 model) — the same mechanism native character tableaus use for transparent
 UI portraits. Each dumped tile IS the transparent texture:
 
-- 36 renders per key (4 views x 9 poses), dumped to disk (render-target readback access-violates,
+- 136 renders per key (8 views x (16 walk phases + 1 idle)), dumped to disk (render-target readback access-violates,
   so pixels go through disk: `SaveToFile` -> System.Drawing decode -> compose -> re-save).
 - The former magenta/cyan two-background difference matte (two passes, backdrop quads,
   least-squares un-mix, fringe cleanup, alpha bleed) is fully deleted — it existed only because
@@ -81,8 +91,11 @@ UI portraits. Each dumped tile IS the transparent texture:
 The tableau is one tile (128x256); the render loop walks views x poses and dumps one PNG per
 tile, then `FakeImpostorImage.ComposeAtlas` pastes them into the final atlas:
 
-- 4 columns = views (front/right/back/left of the fake's heading), 9 rows = poses
-  (row 0 = idle for the standing/batched crowd, rows 1..8 = evenly spaced walk phases).
+- An IDLE COLUMN on the left (one 128x256 tile per view, stacked), then one column per view
+  (8 sectors of 45°) holding the 16 evenly spaced walk phases as rows. The walk grid is
+  EXACTLY `WalkFrameCount` rows tall so the movers' args Y offset wraps natively over the
+  walk cycle (no idle frame inside the loop); statics/individual-idle sample the idle column.
+  Changing the layout requires bumping the store `FakeImpostorFiles.Version` (full re-bake).
 - Tile UVs are inset by 2 atlas texels (`TileInsetPixels`): sampling exactly on a tile
   boundary blended the quad's top edge with the bottom row of the tile above — a line of
   pixels across the top of every billboard.
@@ -108,10 +121,13 @@ key (invisible quad until the texture arrives). To avoid that cold-start stutter
 missing atlases are baked up front by a dedicated **bake mission** that doubles as a loading
 screen:
 
-1. `FakeImpostorPreflight` enumerates the expected keys from **ALL multiplayer characters
-   defined in the active modules** (`AllianceData.Instance.GetMultiplayerCharacters()` — the
-   single character source, shared with the benchmark crowd), expanded by every equipment
-   roster seed (mounted variants come free from mounted rosters, `swapColors` off). Sweeping
+1. `FakeImpostorPreflight` enumerates the expected keys from the **troop-class multiplayer
+   characters** defined in the active modules (`AllianceData.Instance.GetMultiplayerCharacters()`
+   filtered to the `Troop` class — heroes/banner bearers are deliberately NOT baked: baking
+   them would roughly triple the atlas count and bake time for a category that is scarce in
+   real formations; the tier manager's pin-radius demotion therefore stays dormant for them
+   — no atlas means they keep their Lod1 skeleton, never invisible), expanded by every
+   equipment roster seed (mounted variants come free from mounted rosters, `swapColors` off). Sweeping
    a scenario-referenced subset instead proved pointless: the bake must cover everything the
    mods define. Multiple roster seeds can collapse to the same key (same
    mounted flag) - one atlas covers them, requests are deduped by key. A key is
@@ -142,7 +158,7 @@ screen:
    Kit auto attempts are bounded to two per session (a broken bake must not loop the host)
    and re-armed after each bake session, so a timed-out bake retries once at the next menu;
    the MP lobby bake runs once per session; a session's timeout scales with the key count
-   (`ImpostorBakeController`: 300 s floor + 20 s per expected key — a v2 atlas is 272 renders
+   (`ImpostorBakeController`: 300 s floor + 20 s per expected key — a v3 atlas is 136 renders
    per key, so a fixed cap stranded partial bakes). NOTE: an MP client's menu-time module set
    is whatever the launcher selected (often just Native + Multiplayer + Alliance), so only
    those modules' content is swept there; and the Impostors store is per host module (the kit
@@ -219,18 +235,43 @@ counter-swap can be dropped.
   baked shading and the in-game sun response agree per body side, while the world-up half
   dampens the brightness swing across crowd headings.
 - Published with visibility mask `DefaultStatic` (0x31) so the shadow passes receive them.
-- MOVING fakes stay individual (they leave the batch and rejoin on arrival) and build one
-  quad per pose in their own `MetaMesh` component: pose animation is a visibility toggle
-  between components. Per-submesh `Mesh.SetVisibilityMask` is NOT honored through a
-  `MetaMesh` — all pose quads would render at once; `MetaMesh` masks are honored.
+- MOVING fakes STAY in their batch: the merged mesh bakes their current position/heading and
+  walk-pose row at a DISTANCE-ADAPTIVE re-bake rate (`FakeImpostorBatch.FarMoverInterval`:
+  the batch's nearest mover x 0.0008 s under a ~3 ms/frame time budget — 45 m → 40 ms,
+  100 m → 80 ms, 200 m → 160 ms). Movers within 45 m of the camera fall back to their
+  individual quad (per-frame transforms; merged bake steps read as lagging that close) and
+  rejoin past 60 m. This is what removed
+  the movement bottleneck: 10k walkers used to render as ~10k individual draw submissions,
+  they now render inside a couple of dozen batch draw calls (two per texture key).
+  Kill switch: `FakeAgentImpostor.ImpostorBatching`.
 
 ## Batching
 
-`FakeImpostorBatch` merges every STATIC impostor of a texture key into ONE world-space mesh:
-one entity + one draw call per key (10k impostors / ~25 keys, instead of 10k draw calls —
-draw-call submission was the crowd bottleneck). Rebuilds are double-buffered (a rebuild writes
-the hidden slot, publishes it, and hides the previous slot one tick later — hiding in the same
-tick blinked the whole batch) and budgeted (2 regular + 8 urgent per frame, urgent = a member
-left and its ghost would cover the new visual). Re-aim: merged quads cannot billboard
-individually, so views are recomputed once the camera moved > 8 m from the bake position.
-Kill switch: `FakeAgent.ImpostorBatching`.
+`FakeImpostorBatch` merges every impostor of a texture key into ONE entity holding TWO
+double-buffered mesh pairs: a STATICS pair and a MOVERS pair — two draw calls per key instead
+of 10k draw calls (draw-call submission was the crowd bottleneck). Rebuilds are double-buffered
+(a rebuild writes the hidden slot, publishes it, and hides the previous slot one tick later —
+hiding in the same tick blinked the whole batch). Budgets per frame: 8 urgent (static ghost
+removal), 8 mover re-bakes under a 3 ms budget (dedicated lane), 2 regular (drift / membership). Re-aim: merged
+quads cannot billboard individually, so views are recomputed once the camera moved > 8 m from
+the bake position — but only after a cheap managed pre-pass (<c>AnyViewChanged</c>: one atan2
+per member) confirms at least one member's atlas view actually changes; a drift that stays
+inside every member's current 45° sector just rebases the drift anchor and skips the mesh
+rebuild entirely (the rebuilt geometry would be identical). Batches containing MOVING members
+re-bake the movers pair at a DISTANCE-ADAPTIVE rate (the batch's nearest mover's distance x
+0.0008 s: 45 m → 40 ms, 100 m → 80 ms, 200 m → 160 ms — a mover at D meters only needs
+re-baking every D x 0.0008 s to stay within ~1.5 px of its true position; the fixed interval
+starved far bakes into 15-20 cm steps and multi-second gaps). The statics pair is never
+touched during a march, so the standing crowd is rock stable — splitting the pairs is what
+fixed the far-crowd glitter). The walk cycle is NOT baked uniformly: every
+mover quad is baked at ITS OWN walk phase row (its random phase offset) of its view column, and
+the movers MetaMeshes' per-MetaMesh vector args slide the whole mesh down the rows per frame
+(the same mechanism individual impostors use for tile selection) — smooth pose animation at
+zero rebuild cost, per-member views AND phases preserved. The wrap is seamless: the walk grid
+is exactly the cycle's row count (idle lives in its own column, never sampled while moving).
+Arrivals SETTLE: the member keeps animating until its displayed phase hits a blend-friendly
+pose (the legs-together passing poses) AND after the ground-Z glide lands, then switches to
+the statics pair — no mid-stride
+walk-to-idle cut; the ground Z also glides past arrival instead of snapping. Dead-member
+pruning is a safety net (Despawn/Leave remove membership on the real paths) and runs one
+batch every 10 ticks. Kill switch: `FakeAgentImpostor.ImpostorBatching`.

@@ -9,12 +9,7 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy.Bake
 {
-	/// <summary>
-	/// Kit-path bake: reloads the character catalog, re-enumerates the missing atlases, queues
-	/// them into FakeImpostorCache (the pipeline itself is pumped by the host's
-	/// OnApplicationTick) and ends the mission once the queue drains. Skippable with the End
-	/// key (kit only); progress statics live in ImpostorBakeController.
-	/// </summary>
+	/// <summary>Kit-path bake: reloads the catalog, re-enumerates the missing atlases, queues them into FakeImpostorCache and ends the mission once the queue drains; skippable with the End key (kit only).</summary>
 	public class ImpostorBakeMissionBehavior : MissionBehavior
 	{
 		/// <summary>First mission ticks are still scene/streaming setup.</summary>
@@ -34,9 +29,7 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			base.AfterStart();
 			try
 			{
-				// EndMissionInternal asserts until the initial-spawn bookkeeping completed, and
-				// OnInitialSpawnCompleted dereferences the teams: create neutral, agent-less
-				// teams so an agent-less mission can end cleanly.
+				// Neutral, agent-less teams so an agent-less mission can end cleanly (native end/spawn code dereferences teams).
 				Mission.Teams.Add(BattleSideEnum.Attacker, uint.MaxValue, uint.MaxValue);
 				Mission.Teams.Add(BattleSideEnum.Defender, uint.MaxValue, uint.MaxValue);
 				Mission.PlayerTeam = Mission.AttackerTeam;
@@ -59,8 +52,7 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			base.OnRemoveBehavior();
 			ImpostorBakeController.End("mission removed");
 			ImpostorBakeTrigger.NotifyBakeEnded();
-			// Idempotent teardown on the normal path too (EndMission already did it): releases
-			// the bake session's tableaus/textures while the scene is still alive.
+			// Idempotent teardown (EndMission already did it): releases the session's tableaus/textures while the scene is still alive.
 			try
 			{
 				FakeImpostorCache.OnMissionEnded();
@@ -103,8 +95,7 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 		{
 			_phase = Phase.Done;
 			ImpostorBakeController.Start(0);
-			// The menu-time merged character XML is module-dependent and can miss content
-			// characters: reload the catalog now that the game is up, then re-enumerate.
+			// The menu-time merged character XML can miss content characters: reload the catalog now that the game is up.
 			AllianceData.Instance.ReloadCharacters();
 			FakeImpostorPreflight.Refresh();
 			List<FakeImpostorPreflight.BakeRequest> missing = FakeImpostorPreflight.GetMissingKeys();
@@ -136,9 +127,7 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			_phase = Phase.Baking;
 		}
 
-		/// <summary>EndMission is a plain state flip - safe at any point. Our agent-less mission
-		/// never runs a spawn logic, so complete the native initial-spawn bookkeeping per side
-		/// first (only when the team exists - the native implementation dereferences it).</summary>
+		/// <summary>Completes the native initial-spawn bookkeeping per side first (our agent-less mission never runs spawn logic), then ends the mission.</summary>
 		private void EndMission(string reason)
 		{
 			if (_ended) return;
