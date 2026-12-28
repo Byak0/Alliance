@@ -1,12 +1,10 @@
 using Alliance.Common.Core.KeyBinder;
 using Alliance.Common.Core.Utils;
 using Alliance.Common.Core.FakeArmy;
-using Alliance.Common.Core.FakeArmy.Bake;
 using Alliance.Common.Extensions.AdvancedCombat.Behaviors;
 using Alliance.Common.GameModes.Story;
 using Alliance.Common.GameModes.Story.Actions;
 using Alliance.Common.GameModes.Story.Models;
-using Alliance.Common.GameModes.Story.Scenarios;
 using Alliance.Common.GameModes.Story.Utilities;
 using Alliance.Common.Patch;
 using Alliance.Common.Extensions.Cinematics;
@@ -15,11 +13,9 @@ using Alliance.Editor.GameModes.Story.Utilities;
 using Alliance.Editor.GameModes.Story.Views;
 using Alliance.Editor.Patch;
 using System.Collections.Generic;
-using System.IO;
 using System.Reflection;
 using TaleWorlds.InputSystem;
 using TaleWorlds.Localization;
-using TaleWorlds.ModuleManager;
 using TaleWorlds.MountAndBlade;
 using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
@@ -59,6 +55,9 @@ namespace Alliance.Editor
 			Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "MaterialDesignColors.dll"));
 
 			EditorToolsManager.EditorTools = new EditorTools();
+
+			// Publish the module's shader sources into the engine folder before it compiles them.
+			ShaderSourceDeployer.DeployShaderFromModule(ModuleId);
 
 			// "Alliance Benchmark" main-menu entry: a custom-battle clone that bypasses the troop
 			// selection and launches a scene directly (see AllianceBenchmarkGameManager).
@@ -109,6 +108,8 @@ namespace Alliance.Editor
 			// Auto impostor bake: when the editor menu is reached with missing atlases, the
 			// bake mission starts (loading-screen style) and returns to the menu when done.
 			ImpostorBakeTrigger.Tick(dt);
+			// Unattended benchmark runs (AL_AUTO_BENCH, see AllianceBenchmarkLauncher).
+			Benchmarking.AllianceBenchmarkLauncher.AutoRunTick(dt);
 			if (Input.IsKeyDown(InputKey.LeftControl) && Input.IsKeyPressed(InputKey.P))
 			{
 				OpenScenarioEditor();

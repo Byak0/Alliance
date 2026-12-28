@@ -1,5 +1,4 @@
 using Alliance.Client.Core.Providers;
-using Alliance.Client.Extensions.NativeIntermissionVote.Handlers;
 using Alliance.Client.GameModes.BattleRoyale;
 using Alliance.Client.GameModes.BattleX;
 using Alliance.Client.GameModes.CaptainX;
@@ -13,7 +12,6 @@ using Alliance.Common.GameModes.Story.Actions;
 using Alliance.Client.Patch;
 using Alliance.Common.Core.ExtendedXML;
 using Alliance.Common.Core.KeyBinder;
-using Alliance.Common.Core.Utils;
 using Alliance.Common.Core.FakeArmy;
 using Alliance.Common.Extensions.AnimationPlayer;
 using Alliance.Common.Patch;
@@ -26,12 +24,13 @@ using TaleWorlds.Engine.GauntletUI;
 using TaleWorlds.MountAndBlade;
 using TaleWorlds.MountAndBlade.ViewModelCollection.Order.Visual;
 using Module = TaleWorlds.MountAndBlade.Module;
+using Alliance.Common.Core.Utils;
 
 namespace Alliance.Client
 {
 	public class SubModule : MBSubModuleBase
 	{
-		public const string ModuleId = "Alliance.Client";
+		public const string ModuleId = "Alliance";
 
 		protected override void OnSubModuleLoad()
 		{
@@ -50,6 +49,9 @@ namespace Alliance.Client
 			DirtyClientPatcher.Patch();
 
 			KeyBinder.RegisterContexts();
+
+			// Publish the module's shader sources into the engine folder before it compiles them.
+			ShaderSourceDeployer.DeployShaderFromModule(ModuleId);
 
 			AddGameModes();
 

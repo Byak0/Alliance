@@ -8,7 +8,7 @@ using static Alliance.Common.Utilities.Logger;
 namespace Alliance.Common.Core.FakeArmy
 {
 	/// <summary>Batches Lod2 impostors into merged double-buffered mesh pairs per texture key (statics + movers, one draw call each); 
-	/// walk animation runs through per-MetaMesh args, and members join/leave around the near-camera band. 
+	/// walk animation runs through per-MetaMesh args, and our custom shader handle ground following between bakes. 
 	/// Kill switch: FakeAgentImpostor.ImpostorBatching.</summary>
 	public static class FakeImpostorBatch
 	{
@@ -39,6 +39,8 @@ namespace Alliance.Common.Core.FakeArmy
 			public float Height;
 			/// <summary>The mesh pair currently containing this member's quad; a fresh member starts as <see cref="BatchPair.None"/> so it keeps its own quad visible until the next rebuild includes it.</summary>
 			public BatchPair IncludedPair;
+			/// <summary>Absolute position at the last rigid movers bake; the per-frame drift check compares Origin against this + the shared offset.</summary>
+			public Vec3 RigidBakedPos;
 		}
 
 		/// <summary>Double-buffered MetaMesh slot pair on the batch entity: a rebuild writes the hidden slot, publishes it, and the previous slot is hidden one tick LATER.</summary>
@@ -89,10 +91,46 @@ namespace Alliance.Common.Core.FakeArmy
 			public int MovingCount;
 			public bool MoversDirty;
 			public double LastMoverRebuild;
+			/// <summary>Rigid-formation mode: centroid of the moving members at the last movers bake
+			/// (baked positions are absolute); the per-frame args offset = current centroid - this.
+			/// Null disables the mode for the batch (next bake re-arms it).</summary>
+			public Vec3? RigidCentroid;
+			public Vec3 LastRigidOffset;
+			public bool RigidOffsetArmed;
 		}
 
 		/// <summary>Last camera origin the simulation host published for this frame (hosts ticking fakes manually must set it too).</summary>
 		public static Vec3? LastTickCameraOrigin;
+
+		/// <summary>Rigid-formation mode (benchmark F7 / AL_AUTO_BENCH): the C# translates the movers
+		/// mesh per frame through the per-Mesh vector argument (XY) and the shader aligns every
+		/// vertex to the engine terrain heightmap. No re-bakes during a rigid march. Members that
+		/// diverge (individual orders/speeds) fall back to the normal re-bake path per batch.</summary>
+		public static bool RigidFormationMode;
+		/// <summary>Per-member horizontal drift past which the batch falls back to normal re-bakes.</summary>
+		private const float RigidDriftToleranceSq = 0.25f;
+		/// <summary>Horizontal args offset past which a recentering bake re-arms the mode (keeps the offset inside the baked bounding box).</summary>
+		private const float RigidRecenterDistanceSq = 144f;
+		/// <summary>Padding of the external mesh bounds: covers the args march offset between recenters and the shader's terrain z overwrite.</summary>
+		private const float RigidBoundsMargin = 30f;
+		/// <summary>Editor-facing shader availability (public: the benchmark toggles the mode with it).</summary>
+		public static bool RigidShaderAvailable => FakeAgentImpostor.BatchShaderAvailable;
+
+		/// <summary>Re-evaluates every batch after a mode toggle: drops the rigid state so the next
+		/// movers bake re-arms from fresh positions (batch materials always carry the batch shader
+		/// family, so no swap is needed here).</summary>
+		public static void NotifyRigidModeChanged()
+		{
+			foreach (Batch batch in _batches.Values)
+			{
+				batch.RigidCentroid = null;
+				if (batch.MovingCount > 0)
+				{
+					batch.MoversDirty = true;
+					batch.BoundsDirty = true;
+				}
+			}
+		}
 
 		private static readonly Dictionary<string, Batch> _batches = new Dictionary<string, Batch>(StringComparer.Ordinal);
 		private static readonly List<string> _tickKeys = new List<string>();
@@ -123,7 +161,7 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"[FakeImpostorBatch] join refused: {reason}.", LogLevel.Warning);
 		}
 
-		/// <summary>Joins the fake's impostor quad into its texture key's batch (near-camera movers are refused and render individually); 
+		/// <summary>Joins the fake's impostor quad into its texture key's batch; 
 		/// the own quad stays visible until a rebuilt mesh contains it. Server-side this is compiled out.</summary>
 		internal static bool TryJoin(FakeAgent fake, string key, Texture texture, MatrixFrame frame, float width, float height)
 		{
@@ -185,7 +223,32 @@ namespace Alliance.Common.Core.FakeArmy
 			fake._batchMember = member;
 			batch.BoundsDirty = true;
 			batch.Dirty = true;
+			RebaseRigidCentroid(batch);
 			return true;
+		}
+
+		/// <summary>Keeps the rendered formation continuous across membership changes (joins, leaves,
+		/// tier promotions, prunes, start/stop-move): re-derives the baked centroid from the current
+		/// still-marching set while preserving the offset the shader currently applies - the mesh
+		/// must not move.</summary>
+		private static void RebaseRigidCentroid(Batch batch)
+		{
+			if (!batch.RigidCentroid.HasValue) return;
+			Vec3 sum = default;
+			int count = 0;
+			foreach (Member member in batch.Members.Values)
+			{
+				if (!member.Moving || !member.Fake.IsMoving) continue;
+				sum += member.Origin;
+				count++;
+			}
+			if (count == 0)
+			{
+				batch.RigidCentroid = null;
+				batch.RigidOffsetArmed = false;
+				return;
+			}
+			batch.RigidCentroid = sum / count - batch.LastRigidOffset;
 		}
 
 		/// <summary>Removes the fake from its batch; its own quad must be shown again by the caller.</summary>
@@ -209,6 +272,7 @@ namespace Alliance.Common.Core.FakeArmy
 					}
 					batch.BoundsDirty = true;
 					batch.Dirty = true;
+					RebaseRigidCentroid(batch);
 				}
 				if (batch.Members.Count == 0) DestroyBatch(batch);
 			}
@@ -259,6 +323,7 @@ namespace Alliance.Common.Core.FakeArmy
 			if (dead == null) return;
 			foreach (FakeAgent fake in dead) batch.Members.Remove(fake);
 			batch.BoundsDirty = true;
+			RebaseRigidCentroid(batch);
 		}
 
 		/// <summary>Budgeted rebuilds + camera-drift re-yaws in three lanes: urgent (static ghosts), movers 
@@ -298,6 +363,12 @@ namespace Alliance.Common.Core.FakeArmy
 					float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
 					batch.Movers.A?.SetVectorArgument2(1f, 1f, 0f, offsetW);
 					batch.Movers.B?.SetVectorArgument2(1f, 1f, 0f, offsetW);
+				}
+				// Rigid-formation path: one shared translation offset in the shader replaces the per-interval
+				// mover re-bakes; per-member divergence (individual orders) falls back to the normal path.
+				if (batch.RigidCentroid.HasValue && batch.MovingCount > 0)
+				{
+					UpdateRigidFormation(batch);
 				}
 				if (batch.Urgent && urgentRebuilds < MaxUrgentRebuildsPerFrame)
 				{
@@ -434,6 +505,75 @@ namespace Alliance.Common.Core.FakeArmy
 			return false;
 		}
 
+		/// <summary>Rigid-formation per-frame update: computes the still-marching members' centroid
+		/// and pushes the translation-since-bake offset into the per-Mesh args (XY; the same value
+		/// rides the slot Frame) and as the shader's z-sampling displacement. Either recenters
+		/// (offset outgrew the baked bounding box) or falls back to normal re-bakes when a member
+		/// diverges from the shared translation.</summary>
+		private static void UpdateRigidFormation(Batch batch)
+		{
+			Vec3 sum = default;
+			int count = 0;
+			foreach (Member member in batch.Members.Values)
+			{
+				// Arrived members (destination consumed, settle pending) are future statics: they
+				// neither advance the formation nor diverge from it - counting them froze the
+				// centroid while the offset grew, faking drift bursts after every march.
+				if (!member.Moving || !member.Fake.IsMoving) continue;
+				sum += member.Origin;
+				count++;
+			}
+			if (count == 0)
+			{
+				batch.RigidCentroid = null;
+				return;
+			}
+			Vec3 offset = sum / count - batch.RigidCentroid.Value;
+			offset.z = 0f; // Z is the shader's job (heightmap per vertex) - the offset is horizontal only.
+			float maxDriftSq = 0f;
+			foreach (Member member in batch.Members.Values)
+			{
+				if (!member.Moving || !member.Fake.IsMoving) continue;
+				Vec3 drift = member.Origin - (member.RigidBakedPos + offset);
+				drift.z = 0f; // Z deviation is terrain shape, not formation divergence - never triggers the fallback.
+				float dSq = drift.LengthSquared;
+				if (dSq > maxDriftSq) maxDriftSq = dSq;
+			}
+			if (maxDriftSq > RigidDriftToleranceSq)
+			{
+				Member worst = null;
+				foreach (Member member in batch.Members.Values)
+				{
+					if (!member.Moving || !member.Fake.IsMoving) continue;
+					Vec3 drift = member.Origin - (member.RigidBakedPos + offset);
+					drift.z = 0f;
+					if (drift.LengthSquared > maxDriftSq - 0.0001f) worst = member;
+				}
+				Log($"[FakeImpostorBatch] DRIFT-FALLBACK '{batch.Key}': '{(worst?.Fake.Name ?? "?")}' diverged {(float)Math.Sqrt(maxDriftSq):0.00} m (origin {worst.Origin}, baked {worst.RigidBakedPos}, offset {offset}, moving {worst.Fake.IsMoving}, remaining {worst.Fake._moveRemainingDistance:0.0}, settle {worst.Fake._settlePending}, batched {worst.Fake._batched}) - rigid mode dropped.", LogLevel.Debug);
+				batch.RigidCentroid = null;
+				batch.MoversDirty = true;
+				return;
+			}
+			batch.LastRigidOffset = offset;
+			batch.RigidOffsetArmed = true;
+			// XY march via the C# slot frame (the shader is a pure z-aligner). The same offset
+			// rides the args as the shader's z-sampling displacement. During the publish window
+			// the old slot still renders with its own frame/args - rewriting them would ghost-
+			// jump it for one frame.
+			if (!batch.Movers.PendingDisplay)
+			{
+				MatrixFrame translation = MatrixFrame.Identity;
+				translation.origin = new Vec3(offset.x, offset.y, 0f);
+				batch.Movers.A.Frame = translation;
+				batch.Movers.B.Frame = translation;
+				batch.Movers.A?.SetVectorArgument(offset.x, offset.y, 0f, 1f);
+				batch.Movers.B?.SetVectorArgument(offset.x, offset.y, 0f, 1f);
+			}
+			// Recenter trigger: the offset must stay inside the bounding box baked at the last bake
+			// (the engine culls the entity by it). Recenter bakes are seamless with the stateless z.
+			if (offset.x * offset.x + offset.y * offset.y > RigidRecenterDistanceSq) batch.MoversDirty = true;
+		}
+
 		/// <summary>Distance-adaptive re-bake interval for the movers pair: distant movers re-bake proportionally less often 
 		/// (bounded by <see cref="MoverRebuildInterval"/> and 250 ms).</summary>
 		private static float FarMoverInterval(Batch batch)
@@ -463,7 +603,11 @@ namespace Alliance.Common.Core.FakeArmy
 				// for the movers' walk args (statics carry identity args).
 				if (batch.Material == null)
 				{
-					Material material = FakeAgentImpostor.CreateImpostorMaterial(textureScalers: true);
+					// Always prefer the batch shader family when it resolves: with the offset flag
+					// off (mesh_vector_argument.w = 0) it renders identically to pbr_metallic, so
+					// toggling rigid mode later never needs a material swap. The per-batch height
+					// grid rides the free Diffuse2Map slot (bound when the grid is ensured).
+					Material material = FakeAgentImpostor.CreateImpostorMaterial(batchShader: FakeAgentImpostor.BatchShaderAvailable);
 					material.SetTexture(Material.MBTextureType.DiffuseMap, batch.Texture);
 					batch.Material = material;
 				}
@@ -500,6 +644,12 @@ namespace Alliance.Common.Core.FakeArmy
 			Vec3? camera = batch.PendingCameraOrigin ?? batch.BakeCameraOrigin;
 			int quads = 0;
 			float nearestDistSq = float.MaxValue;
+			// Bounds of the baked quads, padded for the GPU-side displacement (the args march
+			// offset and the shader z overwrite): the engine culls the mesh by these bounds, and
+			// displaced vertices outside them make the whole crowd vanish (the historic "LOD2
+			// disappear during the march").
+			Vec3 boundsMin = new Vec3(float.MaxValue, float.MaxValue, float.MaxValue);
+			Vec3 boundsMax = new Vec3(float.MinValue, float.MinValue, float.MinValue);
 			foreach (Member member in batch.Members.Values)
 			{
 				// statics pass skips movers, movers pass skips statics; a member excluded from this mesh must not be hidden by its next publish either.
@@ -520,7 +670,24 @@ namespace Alliance.Common.Core.FakeArmy
 				// Statics bake the idle tile; movers bake their own phase row so the shared Y offset keeps phases desynced
 				// (a uniform pose would lockstep the crowd).
 				int poseRow = statics ? FakeImpostorCache.IdleFrame : member.PhaseRow;
-				AddQuad(builder, member.Origin, member.Yaw, member.Width, member.Height, view, poseRow);
+				// Rigid movers bake ON the terrain (sane culling bounds) and carry the height above
+				// terrain in the vertex color - the shader computes the z from the heightmap per
+				// frame (stateless; see the functions file).
+				Vec3 bakeOrigin = member.Origin;
+				uint bottomColor = 0xFFFFFFFF, topColor = 0xFFFFFFFF;
+				if (!statics && RigidFormationMode && FakeAgentImpostor.BatchShaderAvailable)
+				{
+					GetRigidQuadColors(member.Height, out bottomColor, out topColor);
+					if (batch.Scene != null && batch.Scene.HasTerrainHeightmap)
+					{
+						try { batch.Scene.GetTerrainHeightAndNormal(bakeOrigin.AsVec2, out float groundZ, out _); bakeOrigin.z = groundZ; }
+						catch { }
+					}
+				}
+				AddQuad(builder, bakeOrigin, member.Yaw, member.Width, member.Height, view, poseRow, bottomColor, topColor);
+				Vec3 half = new Vec3(member.Width * 0.5f + RigidBoundsMargin, 0f, RigidBoundsMargin);
+				boundsMin = Vec3.Vec3Min(boundsMin, bakeOrigin - half - new Vec3(0f, member.Height + RigidBoundsMargin, 0f));
+				boundsMax = Vec3.Vec3Max(boundsMax, bakeOrigin + half + new Vec3(0f, member.Height + RigidBoundsMargin, 0f));
 				member.IncludedPair = pair;
 				quads++;
 				if (!statics && camera.HasValue)
@@ -550,8 +717,10 @@ namespace Alliance.Common.Core.FakeArmy
 				batch.Entity.AddMultiMesh(slots.A);
 				slots.A.SetVisibilityMask(0);
 				// Identity args: the material runs the texture-scaler branch, and unset args would collapse the baked absolute UVs to a point
-				// (UV' = UV * (x,y) + (z,w)).
+				// (UV' = UV * (x,y) + (z,w)). Vector argument 1 (the rigid-formation offset) MUST be zeroed too: a fresh MetaMesh's
+				// default is non-zero and would enable the shader's height correction on slots it must not touch (the statics).
 				slots.A.SetVectorArgument2(1f, 1f, 0f, 0f);
+				slots.A.SetVectorArgument(0f, 0f, 0f, 0f);
 			}
 			if (slots.B == null || !slots.B.IsValid)
 			{
@@ -559,6 +728,7 @@ namespace Alliance.Common.Core.FakeArmy
 				batch.Entity.AddMultiMesh(slots.B);
 				slots.B.SetVisibilityMask(0);
 				slots.B.SetVectorArgument2(1f, 1f, 0f, 0f);
+				slots.B.SetVectorArgument(0f, 0f, 0f, 0f);
 			}
 			if (quads == 0)
 			{
@@ -570,6 +740,14 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			Mesh mesh = builder.Finalize();
 			mesh.SetMaterial(batch.Material);
+			// Padded external bounds: the GPU displaces vertices (march offset, terrain z), the
+			// engine culls by the CPU-side box - without the margin the displaced crowd vanishes
+			// whenever the baked box leaves the frustum.
+			Vec3 margin = new Vec3(RigidBoundsMargin, RigidBoundsMargin, RigidBoundsMargin);
+			BoundingBox bounds = new BoundingBox(boundsMin - margin);
+			bounds.RelaxMinMaxWithPoint(boundsMax + margin);
+			bounds.RecomputeRadius();
+			mesh.SetExternalBoundingBox(bounds);
 
 			// Publish into the hidden slot; the old slot is hidden one tick LATER (engine visibility changes can lag a frame).
 			MetaMesh hidden = slots.UsingB ? slots.A : slots.B;
@@ -587,6 +765,11 @@ namespace Alliance.Common.Core.FakeArmy
 			if (statics)
 			{
 				hidden.SetVectorArgument2(1f, 1f, 0f, 0f);
+				// The statics slots must NEVER carry the rigid-formation offset: their baked z is
+				// absolute, and a non-zero enable flag (the fresh MetaMesh default is NOT zero) would
+				// run the height correction on them with the white vertex color as grid UV.
+				hidden.SetVectorArgument(0f, 0f, 0f, 0f);
+				visible.SetVectorArgument(0f, 0f, 0f, 0f);
 			}
 			else
 			{
@@ -596,6 +779,35 @@ namespace Alliance.Common.Core.FakeArmy
 				float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
 				hidden.SetVectorArgument2(1f, 1f, 0f, offsetW);
 				visible.SetVectorArgument2(1f, 1f, 0f, offsetW);
+				// The baked positions are current at publish time, so the rigid offset restarts at zero;
+				// re-arm the mode here (every movers bake re-arms it; drift/recentering temporarily drop it).
+				if (RigidFormationMode && FakeAgentImpostor.BatchShaderAvailable && batch.MovingCount > 0)
+				{
+					Vec3 sum = default;
+					int count = 0;
+					foreach (Member member in batch.Members.Values)
+					{
+						// Same population as UpdateRigidFormation: still-marching members only.
+						if (!member.Moving || !member.Fake.IsMoving) continue;
+						sum += member.Origin;
+						member.RigidBakedPos = member.Origin;
+						count++;
+					}
+					batch.RigidCentroid = count > 0 ? sum / count : null;
+					batch.RigidOffsetArmed = false;
+					// Fresh bake at current positions: identity frame and zero offset on the NEW
+					// slot only. The OLD slot still renders for one tick with its own frame and
+					// args - resetting them here would ghost-jump it backwards for a frame.
+					MatrixFrame identity = MatrixFrame.Identity;
+					hidden.Frame = identity;
+					hidden.SetVectorArgument(0f, 0f, 0f, 1f);
+				}
+				else
+				{
+					// Non-rigid bake (normal mode, fallback or batch fully settled): clear the enable
+					// flag on the NEW slot (the bake is absolute); the old slot keeps its own args.
+					hidden.SetVectorArgument(0f, 0f, 0f, 0f);
+				}
 			}
 		}
 
@@ -618,9 +830,14 @@ namespace Alliance.Common.Core.FakeArmy
 			Member member = fake?._batchMember;
 			if (member == null || member.Moving) return;
 			member.Moving = true;
+			// Mid-march joins (e.g. a texture arriving during a formation's march) would otherwise
+			// carry a zero baked position: the whole join position counts as drift, the batch
+			// falls back and the args freeze - one visible step per late joiner.
+			member.RigidBakedPos = member.Origin;
 			member.Owner.MovingCount++;
 			member.Owner.Dirty = true;
 			member.Owner.Urgent = true;
+			RebaseRigidCentroid(member.Owner);
 		}
 
 		/// <summary>Flags a fake's member as arrived: it re-bakes into the statics pair through the regular budget; the fake stays batched.</summary>
@@ -633,10 +850,11 @@ namespace Alliance.Common.Core.FakeArmy
 			member.Owner.MoversDirty = true;
 			member.Owner.Dirty = true;
 			member.Owner.BoundsDirty = true;
+			RebaseRigidCentroid(member.Owner);
 		}
 
 		/// <summary>Per-tick sync of a batched mover through the cached member record; the walk POSE is not synced (animated via the movers' args). 
-		/// Static members are skipped.</summary>
+		/// Static members are skipped. In rigid-formation mode position changes do not dirty the batch (the shader offset carries them).</summary>
 		internal static void UpdateMovingMember(FakeAgent fake)
 		{
 			Member member = fake?._batchMember;
@@ -646,7 +864,7 @@ namespace Alliance.Common.Core.FakeArmy
 			if (member.Origin.x != origin.x || member.Origin.y != origin.y || member.Origin.z != origin.z)
 			{
 				member.Origin = origin;
-				batch.MoversDirty = true;
+				if (!batch.RigidCentroid.HasValue) batch.MoversDirty = true;
 			}
 			if (fake._headingCacheDirty)
 			{
@@ -657,8 +875,10 @@ namespace Alliance.Common.Core.FakeArmy
 		}
 
 		/// <summary>World-space quad on the ground at origin facing yaw, sampling the given view/pose tile 
-		/// (same vertex layout as the individual impostor quad).</summary>
-		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view, int pose)
+		/// (same vertex layout as the individual impostor quad). For rigid movers the vertex color
+		/// carries the height-above-terrain the shader adds to the heightmap: r = 0 bottom / 255 top,
+		/// g = quad height in 1/50 m units; anything else renders the baked z untouched.</summary>
+		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view, int pose, uint vertexColor, uint topVertexColor = 0xFFFFFFFF)
 		{
 			FakeImpostorCache.GetTileUv(view, pose, out float uMin, out float uMax, out float vMin, out float vMax);
 			float cos = (float)Math.Cos(yaw);
@@ -667,18 +887,28 @@ namespace Alliance.Common.Core.FakeArmy
 			Vec3 normal = new Vec3(-sin * 0.5f, cos * 0.5f, 0.8660254f);
 			float halfWidth = width / 2f;
 			// U runs from the +X corner to the -X corner: a viewer facing the quad has +X on their LEFT, else the texture reads mirrored.
-			int c0 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, height, uMax, vMax);
-			int c1 = AddCorner(builder, origin, cos, sin, normal, halfWidth, height, uMin, vMax);
-			int c2 = AddCorner(builder, origin, cos, sin, normal, halfWidth, 0f, uMin, vMin);
-			int c3 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, 0f, uMax, vMin);
+			int c0 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, height, uMax, vMax, topVertexColor);
+			int c1 = AddCorner(builder, origin, cos, sin, normal, halfWidth, height, uMin, vMax, topVertexColor);
+			int c2 = AddCorner(builder, origin, cos, sin, normal, halfWidth, 0f, uMin, vMin, vertexColor);
+			int c3 = AddCorner(builder, origin, cos, sin, normal, -halfWidth, 0f, uMax, vMin, vertexColor);
 			builder.AddFace(c0, c1, c2);
 			builder.AddFace(c0, c2, c3);
 		}
 
-		private static int AddCorner(MeshBuilder builder, Vec3 origin, float cos, float sin, Vec3 normal, float x, float z, float u, float v)
+		/// <summary>Rigid mover vertex colors: r = 0 bottom / 255 top, g = height in 1/50 m units
+		/// (2 cm resolution over ~5 m); b/a stay opaque. The shader reads these channels directly
+		/// (vertex color = .bgra swizzle of the packed uint, color.r = byte0, color.g = byte1).</summary>
+		private static void GetRigidQuadColors(float height, out uint bottomColor, out uint topColor)
+		{
+			byte heightByte = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(height * 50f)));
+			bottomColor = 0xFF000000u | 0x00FF0000u | ((uint)heightByte << 8);
+			topColor = bottomColor | 0xFFu;
+		}
+
+		private static int AddCorner(MeshBuilder builder, Vec3 origin, float cos, float sin, Vec3 normal, float x, float z, float u, float v, uint vertexColor)
 		{
 			Vec3 world = new Vec3(origin.x + x * cos, origin.y + x * sin, origin.z + z);
-			return builder.AddFaceCorner(world, normal, new Vec2(u, v), 0xFFFFFFFF);
+			return builder.AddFaceCorner(world, normal, new Vec2(u, v), vertexColor);
 		}
 
 		/// <summary>Clears every batch (scene teardown). Members fall back to their own quads.</summary>

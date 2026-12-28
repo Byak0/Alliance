@@ -237,10 +237,11 @@ counter-swap can be dropped.
 - Published with visibility mask `DefaultStatic` (0x31) so the shadow passes receive them.
 - MOVING fakes STAY in their batch: the merged mesh bakes their current position/heading and
   walk-pose row at a DISTANCE-ADAPTIVE re-bake rate (`FakeImpostorBatch.FarMoverInterval`:
-  the batch's nearest mover x 0.0008 s under a ~3 ms/frame time budget — 45 m → 40 ms,
-  100 m → 80 ms, 200 m → 160 ms). Movers within 45 m of the camera fall back to their
-  individual quad (per-frame transforms; merged bake steps read as lagging that close) and
-  rejoin past 60 m. This is what removed
+  the batch's nearest mover x 0.0008 s under a ~3 ms/frame time budget - used by the legacy
+  path and by the shader path's recenters). The former near-camera individual band (45 m
+  fallback / 60 m rejoin) is REMOVED: it existed to hide the merged re-bake stepping, and the
+  rigid-formation shader removes re-bakes entirely - every LOD2 stays batched at any camera
+  distance. This is what removed
   the movement bottleneck: 10k walkers used to render as ~10k individual draw submissions,
   they now render inside a couple of dozen batch draw calls (two per texture key).
   Kill switch: `FakeAgentImpostor.ImpostorBatching`.
@@ -275,3 +276,101 @@ the statics pair — no mid-stride
 walk-to-idle cut; the ground Z also glides past arrival instead of snapping. Dead-member
 pruning is a safety net (Despawn/Leave remove membership on the real paths) and runs one
 batch every 10 ticks. Kill switch: `FakeAgentImpostor.ImpostorBatching`.
+
+
+### Rigid-formation mover offsets (shader, working - benchmark F7 / AL_AUTO_BENCH)
+
+A custom shader family, `al_impostor_batch`, lets a formation march without mover
+re-bakes: the movers mesh is baked once, the C# translates it per frame, and the
+shader aligns every vertex to the engine terrain heightmap.
+
+Division of labor (validated in game):
+- XY translation - C# side. Each tick the batch pushes the moving members'
+  centroid delta since the last bake into the per-Mesh vector argument
+  (SetVectorArgument(offsetX, offsetY, 0, 1) on both slots; w = enable), and
+  applies it as the movers slots' Frame (validated: the rendered crowd moves).
+  The same offset rides the args: the shader uses it to sample the terrain at
+  the CURRENT visual position (the slot frame does not reach g_world as seen by
+  the input modifier).
+- Z alignment - shader side. The vertex shader input modifier (gated on
+  args.w > 0.5, armed only on the movers pair) overwrites each vertex z with
+  terrain_height_at(baked xy + args offset) + height_above_terrain, the latter
+  carried in the vertex color (r = 0 bottom / 255 top, g = quad height in
+  1/50 m units). It is stateless: no re-bake can snap it, and CPU/GPU height
+  sampling differences never show. Baked z (CPU-sampled terrain) only feeds the
+  culling bounds.
+- The terrain heightmap is a global SRV the engine binds per draw; it IS
+  reachable from our custom family (validated: the crowd follows the relief
+  while marching). Do not "simplify" the family away.
+
+Material: the impostor batch material uses the `al_impostor_batch` family
+(FakeAgentImpostor.BatchShader). A native `outer_mesh` material clone was tried
+as a shortcut and abandoned - the clone's compiled shaders do not include our
+functions file, so nothing of ours ran while it was bound (a whole debugging
+session was lost to that). The OUTER_MESH_RENDERING define in the family's
+Custom Defines is inert for us (the native vertex-color blend block is gated
+off by our alpha = 255) and can be removed in the inspector at will.
+
+Authoring goes through the Modding Kit editor's Shader Inspector (Resource
+Browser -> Create Override -> Shader -> pbr_metallic, renamed
+`al_impostor_batch`): the inspector generates the 6 pass-variant .rs sources
+and registers the family (Save + Generate Shader). The only file we author is
+the functions include `_Module\Shaders\Sources\al_impostor_batch_functions.rsh`,
+published to the game root Shaders\Sources at SubModule load by
+ShaderSourceDeployer (see below). GOTCHA: in the gbuffer pass the
+mesh_vector_argument macro expands to
+`g_meshf1_buffer[g_meshf1_offset + In.instanceID]` - any function touching it
+MUST name its RGL_VS_INPUT parameter `In` (the engine's own deformers follow
+this convention). Shader compile validation without launching the game:
+`_Module\Shaders\Compile-all.ps1` (wraps D3DCompile with the engine's pass
+defines).
+
+Cache note: the engine keeps a per-user JIT shader cache in
+`C:\ProgramData\Mount and Blade II Bannerlord\Shaders\CoreShaders` - keyed on
+the shader name, NOT on include content: after any functions-file edit, delete
+the folder (it rebuilds).
+
+Shader sources publication: the sources ship inside the module
+(`_Module\Shaders\Sources`, deployed to `Modules\<id>\Shaders\Sources` by the
+build) and are copied to the game root `Shaders\Sources` at SubModule load by
+`Alliance.Common\Utils\ShaderSourceDeployer` (only missing/differing files are
+copied; runs before any mission, hence before the JIT compile). The csproj no
+longer writes outside the module folder, so releases stay engine-agnostic.
+
+Formation integrity (C#):
+- The offset population is the still-marching members only; members that
+  arrived (destination consumed, settle pending) are future statics - counting
+  them froze the centroid and faked drift bursts after every march.
+- Members joining mid-march (e.g. an impostor texture arriving) get
+  RigidBakedPos initialized at OnMemberStartMove - otherwise their whole
+  position counts as drift.
+- Every membership change (join/leave/prune/start/stop) rebases the baked
+  centroid onto the current marching set while preserving the applied offset -
+  the mesh must not move.
+- A member still diverging > 0.5 m from the shared translation drops the batch
+  back to normal re-bakes (logged DRIFT-FALLBACK, Debug); an offset > 12 m
+  triggers a recentering bake (seamless with the stateless z).
+- The double-buffered publish re-arms the args/frame on the NEW slot only; the
+  old slot still renders one tick with its own state - resetting it there
+  ghost-jumps the crowd for a frame (the visible "double batch" flicker).
+  While PendingDisplay, the per-tick offset writes are skipped.
+- The mesh gets padded external bounds (SetExternalBoundingBox, 30 m): the
+  engine culls the mesh by the CPU-side box, and GPU-displaced vertices
+  outside it make the whole crowd vanish - the historic "LOD2 disappear during
+  the march".
+
+Unattended runs: setting AL_AUTO_BENCH=1 on the editor host (launchSettings
+profile "Alliance Benchmark (auto)") auto-starts the benchmark from the main
+menu, spawns a pure-impostor crowd (officers skipped, tiers frozen), runs the
+static measure + a scripted 20 m march with screenshots/CSV/diagnostics, and
+goes idle after logging "AUTO-RUN complete" - the external runner stops the
+process (ExitProcess hard-freezes the engine).
+The assert popups the engine raises are dismissed automatically by
+[AssertAutoIgnore](https://github.com/poheniks/AssertAutoIgnore) (by poheniks)
+- the exe ships in `Alliance.Editor/Tools/`.
+
+Known next step: the atlas view selection (yaw rotation + texture swap) still
+re-bakes a batch when the camera drifts (ReyawDistance). It could move into
+the shader: bake the member heading into the free vertex-color channel (b),
+compute the view index from the camera angle per vertex, and offset the UV
+onto the atlas grid - removing the re-yaw re-bakes for both pairs.

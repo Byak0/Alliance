@@ -55,6 +55,7 @@
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Prefabs&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Prefabs\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Scenarios&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Scenarios\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\SceneObj&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\SceneObj\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
+		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Shaders&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Shaders\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		<Exec Command="xcopy &quot;$(ProjectDir)\..\Alliance.Common\_Module\Spawn_Presets&quot; &quot;$(GameFolder)\Modules\$(ModuleName)\Spawn_Presets\&quot; /E /C /I /Y /F" IgnoreExitCode="true" />
 		
 		<!-- Copy Client-specific assets -->

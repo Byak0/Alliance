@@ -88,6 +88,45 @@ namespace Alliance.Editor.Benchmarking
 		private const string SceneId = "battle_terrain_a";
 		private const int ArmySize = 100;
 
+		/// <summary>Unattended runs for autonomous shader/LOD iteration. When the AL_AUTO_BENCH
+		/// environment variable is "1", the "Alliance Benchmark" menu entry is invoked
+		/// programmatically after the main menu settles, and the mission harness runs its full
+		/// cycle on its own (spawn, settle, measure, rigid march with screenshots) before going
+		/// idle - the external runner stops the process. Subject to the AGENTS.md Automated
+		/// Testing Policy.</summary>
+		public const string AutoRunEnvVar = "AL_AUTO_BENCH";
+		/// <summary>Delay before invoking the menu entry: lets the initial menu finish building.</summary>
+		private const float AutoRunMenuWaitSeconds = 5f;
+		private static bool _autoRunStarted;
+		private static float _autoRunElapsed;
+		private static bool? _autoRunEnabled;
+
+		/// <summary>Stable for the process lifetime: the harness must not switch mode mid-run.</summary>
+		public static bool AutoRunEnabled => (bool)(_autoRunEnabled ??= Environment.GetEnvironmentVariable(AutoRunEnvVar) == "1");
+
+		public static void AutoRunTick(float dt)
+		{
+			if (!AutoRunEnabled || _autoRunStarted) return;
+			_autoRunElapsed += dt;
+			if (_autoRunElapsed < AutoRunMenuWaitSeconds) return;
+			try
+			{
+				if (!(GameStateManager.Current.ActiveState is InitialState initialState)) return;
+				InitialStateOption option = TaleWorlds.MountAndBlade.Module.CurrentModule.GetInitialStateOptions()
+					?.FirstOrDefault(o => o.Id == "AllianceBenchmark");
+				if (option == null) return;
+				_autoRunStarted = true;
+				Log("[AllianceBenchmark] AUTO-RUN: invoking the 'Alliance Benchmark' menu entry.", LogLevel.Warning);
+				initialState.OnExecutedInitialStateOption(option);
+				option.DoAction();
+			}
+			catch (Exception ex)
+			{
+				_autoRunStarted = true;
+				Log($"[AllianceBenchmark] AUTO-RUN start failed: {ex}", LogLevel.Error);
+			}
+		}
+
 		public static void StartBenchmarkMission()
 		{
 			try
@@ -271,14 +310,31 @@ namespace Alliance.Editor.Benchmarking
 		private bool _waitingTexturesLogged;
 		private double _textureSettleUntilMs;
 
-		private enum Phase { Idle, Spawning, Settling, Measuring, Done }
+		private enum Phase { Idle, Spawning, Settling, Measuring, Done, Marching, AutoQuit }
+		/// <summary>Auto-run phases (AL_AUTO_BENCH): the rigid march appended after the static measurement, then quit.</summary>
+		private const double MarchDurationMs = 9000;
+		private const double AutoQuitDelayMs = 2000;
+		private static readonly double[] MarchShotOffsetsMs = { 1000, 3000, 6000 };
+		private readonly bool _auto = AllianceBenchmarkLauncher.AutoRunEnabled;
+		private double _autoSpawnAtMs;
+		private string _diagnosticsBeforeMarch;
+		private int _marchShotsFired;
+		private bool _quitLogged;
 
 		public override MissionBehaviorType BehaviorType => MissionBehaviorType.Other;
 
 		public override void OnBehaviorInitialize()
 		{
 			base.OnBehaviorInitialize();
-			Log($"[AllianceBenchmark] mission behavior ready. Benchmark dir: {AllianceBenchmarkLauncher.GetBenchmarkDir()}. Insert = spawn crowd, Delete = despawn, PageUp = move impostors, F2 = auto LOD toggle, F5 = hide/show Lod1 skeletons, F6 = hide/show impostor batches (cost bisection; press F2 first for a clean split).", LogLevel.Warning);
+			_autoSpawnAtMs = _clock.Elapsed.TotalMilliseconds + 1500;
+			// AUTO-RUN isolation: single mechanism under test - no tier promotions (membership
+			// churn mid-march) and no Lod1 skeletons at all (pure impostor crowd).
+			if (_auto)
+			{
+				_autoTierEnabled = false;
+				FakeAgentTierManager.CancelPendingTierChanges();
+			}
+			Log($"[AllianceBenchmark] mission behavior ready. Benchmark dir: {AllianceBenchmarkLauncher.GetBenchmarkDir()}. Insert = spawn crowd, Delete = despawn, PageUp = move impostors, F2 = auto LOD toggle, F5 = hide/show Lod1 skeletons, F6 = hide/show impostor batches (cost bisection; press F2 first for a clean split).{( _auto ? " AUTO-RUN active (AL_AUTO_BENCH): tiers frozen, all-Lod2 crowd." : "")}", LogLevel.Warning);
 		}
 
 		public override void OnRemoveBehavior()
@@ -335,7 +391,7 @@ namespace Alliance.Editor.Benchmarking
 			double nowMs = _clock.Elapsed.TotalMilliseconds;
 			float frameMs = (float)(_frameWatch.Elapsed.TotalMilliseconds - _lastFrameRealMs);
 			_lastFrameRealMs = _frameWatch.Elapsed.TotalMilliseconds;
-			if (frameMs > 0 && frameMs < 1000 && _phase == Phase.Measuring) _frameMs.Add(frameMs);
+			if (frameMs > 0 && frameMs < 1000 && (_phase == Phase.Measuring || _phase == Phase.Marching)) _frameMs.Add(frameMs);
 
 			// Sampled every 5th frame, tracking peaks; skipped while Measuring (~20k native
 			// visibility calls would pollute the measured frames).
@@ -357,14 +413,19 @@ namespace Alliance.Editor.Benchmarking
 			}
 			if (Input.IsKeyPressed(InputKey.F5)) ToggleLod1Hidden();
 			if (Input.IsKeyPressed(InputKey.F6)) ToggleImpostorsHidden();
+			if (Input.IsKeyPressed(InputKey.F7)) ToggleRigidFormations();
 			_tickWatch.Restart();
 			if (_autoTierEnabled) FakeAgentTierManager.UpdateTiers(dt, cameraOrigin, _fakes, GetCameraForward());
 			_tierMsAccum += _tickWatch.Elapsed.TotalMilliseconds;
 			LogPerfWindow(nowMs);
 
-			if (Input.IsKeyPressed(InputKey.Insert) && _phase == Phase.Idle) StartCrowd();
-			if (Input.IsKeyPressed(InputKey.PageUp)) MoveSomeFakes();
-			if (Input.IsKeyPressed(InputKey.Delete)) DespawnCrowd("manual");
+			if (!_auto)
+			{
+				if (Input.IsKeyPressed(InputKey.Insert) && _phase == Phase.Idle) StartCrowd();
+				if (Input.IsKeyPressed(InputKey.PageUp)) MoveSomeFakes();
+				if (Input.IsKeyPressed(InputKey.Delete)) DespawnCrowd("manual");
+			}
+			else if (_phase == Phase.Idle && nowMs >= _autoSpawnAtMs) StartCrowd();
 
 			if (_phase == Phase.Spawning) SpawnBatch();
 			else if (_phase == Phase.Settling && nowMs >= _phaseEnd)
@@ -394,6 +455,31 @@ namespace Alliance.Editor.Benchmarking
 			{
 				WriteResults();
 				_phase = Phase.Done;
+				if (_auto) BeginAutoMarch(nowMs);
+			}
+			else if (_phase == Phase.Marching)
+			{
+				// The deployment/free camera controller re-applies its own frame every tick; keep
+				// the march framing applied right up to the display tick.
+				SetMarchCamera();
+				double marchStartMs = _phaseEnd - MarchDurationMs;
+				while (_marchShotsFired < MarchShotOffsetsMs.Length && nowMs >= marchStartMs + MarchShotOffsetsMs[_marchShotsFired])
+				{
+					TakeMarchScreenshot($"march_{_marchShotsFired}");
+					_marchShotsFired++;
+				}
+				if (nowMs >= _phaseEnd) WriteMarchResults();
+				else return;
+			}
+			else if (_phase == Phase.AutoQuit)
+			{
+				// No ExitProcess here: it hard-freezes the engine. The run stays idle after the
+				// completion line; the launcher script watches for it and stops the process.
+				if (!_quitLogged)
+				{
+					_quitLogged = true;
+					Log("[AllianceBenchmark] AUTO-RUN complete. (Idle - the external runner stops the process.)", LogLevel.Warning);
+				}
 			}
 		}
 
@@ -492,6 +578,22 @@ namespace Alliance.Editor.Benchmarking
 			Log($"[AllianceBenchmark] impostor batches {(_impostorsHidden ? "HIDDEN" : "shown")} - compare the frame rate with F5 for the skeleton share.", LogLevel.Warning);
 		}
 
+		/// <summary>F7: rigid-formation mover offsets (custom al_impostor_batch shader family;
+		/// definition package in AssetPackages + sources in the game root Shaders/Sources, JIT-compiled
+		/// on first use). Watch the mover rebuild counter in the perf line: with the mode on, a
+		/// synchronized march should produce (almost) no re-bakes.</summary>
+		private void ToggleRigidFormations()
+		{
+			if (!FakeImpostorBatch.RigidFormationMode && !FakeImpostorBatch.RigidShaderAvailable)
+			{
+				Log("[AllianceBenchmark] rigid-formation offsets unavailable: the al_impostor_batch shader family did not resolve (needs the definition package in AssetPackages + the sources in the game root Shaders/Sources).", LogLevel.Warning);
+				return;
+			}
+			FakeImpostorBatch.RigidFormationMode = !FakeImpostorBatch.RigidFormationMode;
+			FakeImpostorBatch.NotifyRigidModeChanged();
+			Log($"[AllianceBenchmark] rigid-formation offsets {(!FakeImpostorBatch.RigidFormationMode ? "OFF" : "ON")} - press PageUp and watch the mover rebuild counter.", LogLevel.Warning);
+		}
+
 		private void StartCrowd()
 		{
 			Log($"[AllianceBenchmark] spawning {FakeCount} fakes ({FakeCount / GroupSize} groups of {GroupSize})...", LogLevel.Warning);
@@ -502,10 +604,21 @@ namespace Alliance.Editor.Benchmarking
 				return;
 			}
 			BuildGroupLayout();
-			_spawnOrigin = Mission.MainAgent?.Position ?? Vec3.Zero;
-			_spawnForward = Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f);
+			// Auto-run anchor: in front of the LIVE camera (the player agent may not exist during
+			// deployment, and the deployment camera looks wherever it wants) - the crowd stays
+			// framed in the screenshots whatever the camera controller does.
+			Vec3 anchorOrigin = _auto ? GetCameraOrigin() : (Mission.MainAgent?.Position ?? Vec3.Zero);
+			Vec3 anchorForward = _auto ? GetCameraForward() : (Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f));
+			Vec3 anchorRight = new Vec3(-anchorForward.y, anchorForward.x, 0f);
+			// AUTO-RUN: the crowd stands aside at 70 m and marches FURTHER sideways - it stays in
+			// frame at constant distance, clear of the player's formation, with relief along the path.
+			_spawnOrigin = _auto
+				? anchorOrigin + anchorForward * 70f + anchorRight * 45f
+				: anchorOrigin + anchorForward * 10f;
+			_spawnForward = _auto ? anchorRight : anchorForward;
 			_spawnForward.z = 0f;
-			_spawnForward = _spawnForward.NormalizedCopy();
+			_spawnForward = _spawnForward.LengthSquared > 0.0001f ? _spawnForward.NormalizedCopy() : new Vec3(0f, 1f, 0f);
+			Log($"[AllianceBenchmark] spawn anchor {anchorOrigin}, camera forward {anchorForward}, crowd origin {_spawnOrigin}.", LogLevel.Warning);
 			_nextFakeIndex = 0;
 			_waitingTexturesLogged = false;
 			_textureSettleUntilMs = 0;
@@ -584,10 +697,12 @@ namespace Alliance.Editor.Benchmarking
 				if (!fake.IsValid) invalid++;
 				else if (fake.IsMoving) stillWalking++;
 			}
-			Vec3 forward = Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f);
+			// Auto-run marches TOWARD the live camera (the crowd stays framed all along); the
+			// manual PageUp test keeps the agent-relative sideways walk.
+			Vec3 forward = _auto ? _spawnForward : (Mission.MainAgent?.LookDirection ?? new Vec3(0f, 1f, 0f));
 			forward.z = 0f;
 			forward = forward.LengthSquared > 0.0001f ? forward.NormalizedCopy() : new Vec3(0f, 1f, 0f);
-			Vec3 right = new Vec3(-forward.y, forward.x, 0f);
+			Vec3 direction = _auto ? forward : new Vec3(-forward.y, forward.x, 0f);
 			int limit = Math.Min(MoveTestGroups * GroupSize, _fakes.Count);
 			int moved = 0;
 			for (int i = 0; i < limit; i++)
@@ -596,11 +711,11 @@ namespace Alliance.Editor.Benchmarking
 				if (fake == null || !fake.IsValid) continue;
 				// Logical position: a batched mover's Root entity is parked at its join position.
 				Vec3 start = fake.Position;
-				Vec3 destination = start + right * 20f;
+				Vec3 destination = start + direction * 20f;
 				fake.MoveTo(new MatrixFrame(Mat3.Identity, destination), followGround: true);
 				moved++;
 			}
-			Log($"[AllianceBenchmark] {moved} fakes (first {MoveTestGroups} full groups) ordered to walk 20 m sideways (skipped {invalid} invalid, {stillWalking} still walking from a previous order).", LogLevel.Warning);
+			Log($"[AllianceBenchmark] {moved} fakes (first {MoveTestGroups} full groups) ordered to walk 20 m {(_auto ? "toward the camera" : "sideways")} (skipped {invalid} invalid, {stillWalking} still walking from a previous order).", LogLevel.Warning);
 		}
 
 		private const int PerRow = 100;
@@ -614,6 +729,9 @@ namespace Alliance.Editor.Benchmarking
 				int group = i / GroupSize;
 				int within = i % GroupSize;
 				(int row, int col, byte role) = _groupLayout[within];
+				// AUTO-RUN: heroes/banner bearers are skipped entirely - the army is 100% impostor
+				// quads, nothing else can march or stand in front of the camera.
+				if (_auto && role != 0) continue;
 				ClassTrio trio = _spawnTrios[group % _spawnTrios.Count];
 				AllianceData.CharacterDefinition character = role == 1 ? trio.Hero ?? trio.Troop
 					: role == 2 ? trio.Banner ?? trio.Troop
@@ -621,10 +739,11 @@ namespace Alliance.Editor.Benchmarking
 				MatrixFrame frame = SpawnFrame(group, row, col);
 				FakeAgent fake = new FakeAgent(Mission.Scene, frame, character, character.CultureId,
 					name: $"bench_{i}_{character.Id}",
-					// Heroes/banner bearers spawn as skeletons (pinned to Lod1).
+					// Heroes/banner bearers (and mounted units) have no impostor atlases - they stay
+					// pinned skeletons in every mode; troops are pure impostors under AUTO-RUN.
 					tier: role == 0 ? FakeAgent.FakeAgentTier.Lod2Impostor : FakeAgent.FakeAgentTier.Lod1SimpleSkeleton,
 					register: false,
-					autoTier: true);
+					autoTier: !_auto);
 				if (!fake.IsValid)
 				{
 					fake.Despawn();
@@ -672,6 +791,107 @@ namespace Alliance.Editor.Benchmarking
 			Mat3 rotation = Mat3.Identity;
 			rotation.ApplyEulerAngles(new Vec3(0f, 0f, toAnchor.AsVec2.RotationInRadians));
 			return new MatrixFrame(rotation, pos);
+		}
+
+		/// <summary>Auto-run: after the static measurement, arm the rigid mode, frame the camera on
+		/// the moving groups and order the march. Screenshots at fixed offsets + diagnostics
+		/// snapshots before/after make the run self-documenting for offline analysis.</summary>
+		private void BeginAutoMarch(double nowMs)
+		{
+			_diagnosticsBeforeMarch = FakeImpostorBatch.GetDiagnostics();
+			ForceRigidModeOn();
+			SetMarchCamera();
+			MoveSomeFakes();
+			_frameMs.Clear();
+			_marchShotsFired = 0;
+			_phase = Phase.Marching;
+			_phaseEnd = nowMs + MarchDurationMs;
+			Log($"[AllianceBenchmark] AUTO-RUN: rigid march started (rigid mode {FakeImpostorBatch.RigidFormationMode}, {MarchDurationMs / 1000.0:0.#} s).", LogLevel.Warning);
+		}
+
+		private void ForceRigidModeOn()
+		{
+			if (FakeImpostorBatch.RigidFormationMode) return;
+			if (!FakeImpostorBatch.RigidShaderAvailable)
+			{
+				Log("[AllianceBenchmark] AUTO-RUN: rigid mode unavailable (shader family did not resolve) - marching as the baseline instead.", LogLevel.Warning);
+				return;
+			}
+			FakeImpostorBatch.RigidFormationMode = true;
+			FakeImpostorBatch.NotifyRigidModeChanged();
+		}
+
+		private void SetMarchCamera()
+		{
+			try
+			{
+				if (ScreenManager.TopScreen is MissionScreen missionScreen && missionScreen.CombatCamera != null)
+				{
+					// Bird's-eye: 70 m above the crowd, looking straight down - trees cannot occlude,
+					// the sideways march and the ground contact are measurable on every screenshot.
+					Vec3 right = new Vec3(-_spawnForward.y, _spawnForward.x, 0f);
+					Vec3 target = _spawnOrigin + right * 10f;
+					Vec3 position = target + new Vec3(0f, 0f, 70f);
+					missionScreen.CombatCamera.LookAt(position, target, _spawnForward);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log($"[AllianceBenchmark] AUTO-RUN camera framing failed ({ex.Message}) - screenshots keep the free camera.", LogLevel.Warning);
+			}
+		}
+
+		private void TakeMarchScreenshot(string label)
+		{
+			try
+			{
+				string shotsDir = Path.Combine(AllianceBenchmarkLauncher.GetBenchmarkDir(), "shots");
+				Directory.CreateDirectory(shotsDir);
+				string file = Path.Combine(shotsDir, $"{label}_{DateTime.Now:HHmmssfff}.png");
+				Utilities.TakeScreenshot(file);
+				Log($"[AllianceBenchmark] AUTO-RUN screenshot: {file}", LogLevel.Warning);
+			}
+			catch (Exception ex)
+			{
+				Log($"[AllianceBenchmark] AUTO-RUN screenshot failed ({ex.Message}).", LogLevel.Warning);
+			}
+		}
+
+		private void WriteMarchResults()
+		{
+			string diagnosticsAfter = FakeImpostorBatch.GetDiagnostics();
+			Log($"[AllianceBenchmark] AUTO-RUN diagnostics before march: {_diagnosticsBeforeMarch}", LogLevel.Warning);
+			Log($"[AllianceBenchmark] AUTO-RUN diagnostics after march: {diagnosticsAfter}", LogLevel.Warning);
+			try
+			{
+				string benchmarkDir = AllianceBenchmarkLauncher.GetBenchmarkDir();
+				Directory.CreateDirectory(benchmarkDir);
+				if (_csvPath == null)
+					_csvPath = Path.Combine(benchmarkDir, $"crowd_benchmark_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+				var sorted = _frameMs.OrderBy(f => f).ToList();
+				int frames = sorted.Count;
+				float fpsAvg = frames > 0 ? (float)(1000.0 / sorted.Average()) : 0;
+				float p95 = frames > 0 ? sorted[(int)(0.95f * (frames - 1))] : 0;
+				string row = string.Join(",",
+					DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+					"march_rigid",
+					_fakes.Count,
+					0, 0, 0,
+					0,
+					fpsAvg.ToString("F2"),
+					(frames > 0 ? sorted.Average() : 0).ToString("F2"),
+					p95.ToString("F2"),
+					(frames > 0 ? sorted[frames - 1] : 0).ToString("F2"));
+				File.AppendAllText(_csvPath, row + "\n");
+				Log($"[AllianceBenchmark] AUTO-RUN march results: {fpsAvg:F1} fps avg, p95 frame {p95:F1} ms. CSV: {_csvPath}", LogLevel.Warning);
+				TakeMarchScreenshot("march_end");
+			}
+			catch (Exception ex)
+			{
+				Log($"[AllianceBenchmark] AUTO-RUN march results failed: {ex.Message}", LogLevel.Error);
+			}
+			_phase = Phase.AutoQuit;
+			_phaseEnd = _clock.Elapsed.TotalMilliseconds + AutoQuitDelayMs;
 		}
 
 		private void DespawnCrowd(string reason)

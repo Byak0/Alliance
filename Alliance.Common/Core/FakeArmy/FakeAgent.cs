@@ -203,9 +203,6 @@ namespace Alliance.Common.Core.FakeArmy
 		internal const float FarTransformInterval = 0.05f;
 		/// <summary>Below the atlas view's 22.5 deg quantization, so lagging pivots read the same tile.</summary>
 		internal const float PivotYawThreshold = 0.3f;
-		internal const float BatchLeaveDistance = 45f;
-		/// <summary>Greater than <see cref="BatchLeaveDistance"/> so boundary fakes do not ping-pong.</summary>
-		internal const float BatchJoinDistance = 60f;
 		// Neutral adult body type used by TaleWorlds' CharacterSpawner
 		internal const string DefaultBodyPropertiesString = "<BodyProperties version=\"4\" age=\"23.16\" weight=\"0.3333\" build=\"0\" key=\"00000C07000000010011111211151111000701000010000000111011000101000000500202111110000000000000000000000000000000000000000000A00000\" />";
 		internal const int MaxLod0Fakes = 64;
@@ -554,7 +551,6 @@ namespace Alliance.Common.Core.FakeArmy
 
 		public void MoveTo(MatrixFrame destination, bool run = false, string moveClip = null, float? speedOverride = null, string mountMoveClip = null, bool followGround = false)
 		{
-			// Moving fakes stay in their batch; only near-camera movers drop out.
 			if (_batched)
 			{
 #if !SERVER
@@ -767,13 +763,7 @@ namespace Alliance.Common.Core.FakeArmy
 					}
 					return;
 				}
-				if (cameraOrigin.HasValue
-					&& (cameraOrigin.Value - _frame.origin).LengthSquared <= BatchLeaveDistance * BatchLeaveDistance)
-				{
-					// Near camera: leave the batch and continue as an individual mover this tick.
-					FakeAgentImpostor.LeaveBatch(this);
-				}
-				else if (_batchMember == null)
+				if (_batchMember == null)
 				{
 					// Defensive: without the member record a mover would freeze in the merged mesh.
 					FakeAgentImpostor.LeaveBatch(this);
@@ -839,10 +829,9 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 
 #if !SERVER
-			// Movers walking away join their batch past the hysteresis radius, after settling.
+			// Movers walking away join their batch once settled.
 			if (moved && _tier == FakeAgentTier.Lod2Impostor && !_batched && _impostorTextured && _allowBatching && !_settlePending
-				&& cameraOrigin.HasValue
-				&& (cameraOrigin.Value - _frame.origin).LengthSquared >= BatchJoinDistance * BatchJoinDistance)
+				&& cameraOrigin.HasValue)
 			{
 				FakeAgentImpostor.TryBatchJoin(this);
 			}

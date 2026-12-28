@@ -45,16 +45,10 @@ namespace Alliance.Common.Core.FakeArmy
 			fake._body?.SetVisibilityExcludeParents(false);
 		}
 
-		/// <summary>Joins this impostor into its texture key's batch; near-camera movers and server builds never join.</summary>
+		/// <summary>Joins this impostor into its texture key's batch.</summary>
 		internal static void TryBatchJoin(FakeAgent fake)
 		{
 			if (!ImpostorBatching || fake._batched || !fake._allowBatching) return;
-#if !SERVER
-			if (fake._moveDestination.HasValue && FakeImpostorBatch.LastTickCameraOrigin.HasValue
-				&& (FakeImpostorBatch.LastTickCameraOrigin.Value - fake._frame.origin).LengthSquared
-					< FakeAgent.BatchLeaveDistance * FakeAgent.BatchLeaveDistance)
-				return;
-#endif
 			if (fake._tier != FakeAgent.FakeAgentTier.Lod2Impostor || !fake._impostorTextured) return;
 			if (fake.ImpostorTextureKey == null) return;
 #if !SERVER
@@ -122,14 +116,39 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Shader flags making the pbr material alpha-test (from the native gold-pile reference material).</summary>
 		private const int ImpostorShaderFlags = 4718736;
 
-		/// <summary>Builds the impostor material; textureScalers only for individual impostors (batch bakes absolute UVs).</summary>
-		internal static Material CreateImpostorMaterial(bool textureScalers)
+		private static Shader _batchShader;
+		private static bool _batchShaderResolved;
+		/// <summary>True if the al_impostor_batch shader family resolves.</summary>
+		internal static bool BatchShaderAvailable => BatchShader != null;
+		private static Shader BatchShader
+		{
+			get
+			{
+				if (!_batchShaderResolved)
+				{
+					_batchShaderResolved = true;
+					try
+					{
+						Shader shader = Shader.GetFromResource("al_impostor_batch");
+						if (shader != null && shader.IsValid) _batchShader = shader;
+					}
+					catch (Exception ex)
+					{
+						Log($"[FakeAgentImpostor] batch shader 'al_impostor_batch' unavailable ({ex.Message}) - rigid-formation mode disabled.", LogLevel.Debug);
+					}
+				}
+				return _batchShader;
+			}
+		}
+
+		/// <summary>Builds the impostor material.</summary>
+		internal static Material CreateImpostorMaterial(bool batchShader = false)
 		{
 			Material material = Material.GetDefaultMaterial().CreateCopy();
-			material.SetShader(Shader.GetFromResource("pbr_metallic"));
+			Shader shader = batchShader ? BatchShader : null;
+			material.SetShader(shader ?? Shader.GetFromResource("pbr_metallic"));
 			material.SetShaderFlags(ImpostorShaderFlags);
-			if (textureScalers)
-				material.AddMaterialShaderFlag("use_texture_scalers", true);
+			material.AddMaterialShaderFlag("use_texture_scalers", true);
 			material.SetTexture(Material.MBTextureType.BumpMap, Texture.GetFromResource("default_normal"));
 			material.SetTexture(Material.MBTextureType.SpecularMap, Texture.GetFromResource("default_specular"));
 			material.SetAlphaTestValue(.1960784f);
@@ -145,7 +164,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			if (!_impostorMaterialByKey.TryGetValue(key, out Material material) || material == null)
 			{
-				material = CreateImpostorMaterial(textureScalers: true);
+				material = CreateImpostorMaterial();
 				_impostorMaterialByKey[key] = material;
 			}
 			return material;
