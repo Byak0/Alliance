@@ -30,8 +30,8 @@ namespace Alliance.Common.Core.FakeArmy.Bake
 			try
 			{
 				// Neutral, agent-less teams so an agent-less mission can end cleanly (native end/spawn code dereferences teams).
-				Mission.Teams.Add(BattleSideEnum.Attacker, uint.MaxValue, uint.MaxValue);
-				Mission.Teams.Add(BattleSideEnum.Defender, uint.MaxValue, uint.MaxValue);
+				Mission.Teams.Add(BattleSideEnum.Attacker);
+				Mission.Teams.Add(BattleSideEnum.Defender);
 				Mission.PlayerTeam = Mission.AttackerTeam;
 			}
 			catch (Exception ex)
