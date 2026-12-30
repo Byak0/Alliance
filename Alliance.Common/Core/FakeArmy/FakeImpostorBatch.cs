@@ -7,8 +7,8 @@ using static Alliance.Common.Utilities.Logger;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>Batches Lod2 impostors into merged double-buffered mesh pairs per texture key (statics + movers, one draw call each); 
-	/// walk animation runs through per-MetaMesh args, and our custom shader handle ground following between bakes. 
+	/// <summary>Batches Lod2 impostors into merged double-buffered mesh pairs per impostor key (statics on the idle atlas, movers on the walk atlas, one draw call each);
+	/// animation plays through per-MetaMesh vertical args, and our custom shader handles ground following between bakes.
 	/// Kill switch: FakeAgentImpostor.ImpostorBatching.</summary>
 	public static class FakeImpostorBatch
 	{
@@ -65,15 +65,17 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>One texture key's batch: the merged-mesh entity, its slot pairs and its members.</summary>
+		/// <summary>One impostor key's batch: the merged-mesh entity, its slot pairs and its members.</summary>
 		internal class Batch
 		{
 			public string Key;
-			public Texture Texture;
+			public Texture IdleTexture;
+			public Texture WalkTexture;
 			public Scene Scene;
 			public Dictionary<FakeAgent, Member> Members = new Dictionary<FakeAgent, Member>();
 			public GameEntity Entity;
-			public Material Material;
+			public Material IdleMaterial;
+			public Material WalkMaterial;
 			public SlotPair Statics = new SlotPair();
 			public SlotPair Movers = new SlotPair();
 			/// <summary>Membership/extent or mover drift changed: recompute the bounding box (movers walk outside the box baked at join time - a stale box frustum-culls the batch).</summary>
@@ -102,11 +104,12 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Last camera origin the simulation host published for this frame (hosts ticking fakes manually must set it too).</summary>
 		public static Vec3? LastTickCameraOrigin;
 
-		/// <summary>Rigid-formation mode (benchmark F7 / AL_AUTO_BENCH): the C# translates the movers
-		/// mesh per frame through the per-Mesh vector argument (XY) and the shader aligns every
-		/// vertex to the engine terrain heightmap. No re-bakes during a rigid march. Members that
-		/// diverge (individual orders/speeds) fall back to the normal re-bake path per batch.</summary>
-		public static bool RigidFormationMode;
+		/// <summary>Rigid-formation mode (default ON, benchmark F7 toggles it OFF as a native-shader fallback):
+		/// batches use the custom al_impostor_batch shader, the C# translates the movers mesh per frame
+		/// through the per-Mesh vector argument (XY) and the shader aligns every vertex to the engine
+		/// terrain heightmap. No re-bakes during a rigid march. Members that diverge (individual orders/speeds)
+		/// fall back to the normal re-bake path per batch. OFF = pbr_metallic + normal mover re-bakes.</summary>
+		public static bool RigidFormationMode = true;
 		/// <summary>Per-member horizontal drift past which the batch falls back to normal re-bakes.</summary>
 		private const float RigidDriftToleranceSq = 0.25f;
 		/// <summary>Horizontal args offset past which a recentering bake re-arms the mode (keeps the offset inside the baked bounding box).</summary>
@@ -116,19 +119,20 @@ namespace Alliance.Common.Core.FakeArmy
 		/// <summary>Editor-facing shader availability (public: the benchmark toggles the mode with it).</summary>
 		public static bool RigidShaderAvailable => FakeAgentImpostor.BatchShaderAvailable;
 
-		/// <summary>Re-evaluates every batch after a mode toggle: drops the rigid state so the next
-		/// movers bake re-arms from fresh positions (batch materials always carry the batch shader
-		/// family, so no swap is needed here).</summary>
+		/// <summary>Re-evaluates every batch after a mode toggle: drops the rigid state and the cached
+		/// materials (custom shader vs native fallback), so the next full bake rebuilds both pairs
+		/// with the matching shader and fresh positions.</summary>
 		public static void NotifyRigidModeChanged()
 		{
 			foreach (Batch batch in _batches.Values)
 			{
 				batch.RigidCentroid = null;
-				if (batch.MovingCount > 0)
-				{
-					batch.MoversDirty = true;
-					batch.BoundsDirty = true;
-				}
+				batch.RigidOffsetArmed = false;
+				batch.IdleMaterial = null;
+				batch.WalkMaterial = null;
+				batch.Dirty = true;
+				batch.BoundsDirty = true;
+				if (batch.MovingCount > 0) batch.MoversDirty = true;
 			}
 		}
 
@@ -161,16 +165,16 @@ namespace Alliance.Common.Core.FakeArmy
 				Log($"[FakeImpostorBatch] join refused: {reason}.", LogLevel.Warning);
 		}
 
-		/// <summary>Joins the fake's impostor quad into its texture key's batch; 
+		/// <summary>Joins the fake's impostor quad into its impostor key's batch;
 		/// the own quad stays visible until a rebuilt mesh contains it. Server-side this is compiled out.</summary>
-		internal static bool TryJoin(FakeAgent fake, string key, Texture texture, MatrixFrame frame, float width, float height)
+		internal static bool TryJoin(FakeAgent fake, string key, Texture idleTexture, Texture walkTexture, MatrixFrame frame, float width, float height)
 		{
 			if (fake == null) { LogRefusalOnce("no fake"); return false; }
 			if (string.IsNullOrEmpty(key)) { LogRefusalOnce("no key"); return false; }
-			if (texture == null) { LogRefusalOnce("no texture"); return false; }
+			if (idleTexture == null || walkTexture == null) { LogRefusalOnce("no texture"); return false; }
 			if (fake.Scene == null) { LogRefusalOnce("fake has no scene"); return false; }
 			// Texture mismatch BEFORE Leave: a refused join must leave the fake's existing membership untouched.
-			if (_batches.TryGetValue(key, out Batch existing) && existing.Texture != texture)
+			if (_batches.TryGetValue(key, out Batch existing) && (existing.IdleTexture != idleTexture || existing.WalkTexture != walkTexture))
 			{
 				LogRefusalOnce("texture mismatch within a batch");
 				return false;
@@ -180,7 +184,7 @@ namespace Alliance.Common.Core.FakeArmy
 			Leave(fake);
 			if (!_batches.TryGetValue(key, out Batch batch))
 			{
-				batch = new Batch { Key = key, Texture = texture, Scene = fake.Scene };
+				batch = new Batch { Key = key, IdleTexture = idleTexture, WalkTexture = walkTexture, Scene = fake.Scene };
 				_batches[key] = batch;
 			}
 			else if (batch.Scene != fake.Scene)
@@ -191,7 +195,10 @@ namespace Alliance.Common.Core.FakeArmy
 				batch.Statics.Reset();
 				batch.Movers.Reset();
 				batch.BoundsDirty = true;
-				batch.Material = null;
+				batch.IdleMaterial = null;
+				batch.WalkMaterial = null;
+				batch.IdleTexture = idleTexture;
+				batch.WalkTexture = walkTexture;
 				batch.Scene = fake.Scene;
 				batch.Dirty = true;
 				batch.DirtyFromMovers = false;
@@ -213,8 +220,8 @@ namespace Alliance.Common.Core.FakeArmy
 				Yaw = heading,
 				View = 0,
 				Moving = false,
-				// Same formula as the individual impostors' pose clock, so a fake keeps its phase across the individual/batched boundary.
-				PhaseRow = fake._walkFrameOffsetCached % FakeImpostorCache.WalkFrameCount,
+				// Same formula as the individual impostors' frame clock, so a fake keeps its phase across the individual/batched boundary.
+				PhaseRow = fake._impostorFrameOffset % FakeImpostorCache.FrameCount,
 				Width = width,
 				Height = height,
 				IncludedPair = BatchPair.None
@@ -284,7 +291,8 @@ namespace Alliance.Common.Core.FakeArmy
 			batch.Entity = null;
 			batch.Statics.Reset();
 			batch.Movers.Reset();
-			batch.Material = null;
+			batch.IdleMaterial = null;
+			batch.WalkMaterial = null;
 			_batches.Remove(batch.Key);
 		}
 
@@ -354,16 +362,9 @@ namespace Alliance.Common.Core.FakeArmy
 				if (batch.Members.Count == 0) { DestroyBatch(batch); continue; }
 				// Finish the previous publishes first: the old slots have had a full frame and can be hidden without a blank frame.
 				ProcessPending(batch);
-				// Walk animation via per-MetaMesh args: a shared Y offset slides every member from its own phase row; negative plays the gait backward.
+				// Statics keep their baked random idle frame; only movers animate via the shared vertical walk offset.
 				if (batch.MovingCount > 0)
-				{
-					float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(batch.Key);
-					int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
-						% FakeImpostorCache.WalkFrameCount;
-					float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
-					batch.Movers.A?.SetVectorArgument2(1f, 1f, 0f, offsetW);
-					batch.Movers.B?.SetVectorArgument2(1f, 1f, 0f, offsetW);
-				}
+					ApplyAnimationArgs(batch.Movers, AnimationOffsetW(batch));
 				// Rigid-formation path: one shared translation offset in the shader replaces the per-interval
 				// mover re-bakes; per-member divergence (individual orders) falls back to the normal path.
 				if (batch.RigidCentroid.HasValue && batch.MovingCount > 0)
@@ -427,6 +428,23 @@ namespace Alliance.Common.Core.FakeArmy
 					fullRebuilds++;
 				}
 			}
+		}
+
+		/// <summary>Walk frames elapsed on a key's animation clock.</summary>
+		private static int AnimationFrameDelta(string key)
+		{
+			float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(key);
+			return (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.FrameCount) % FakeImpostorCache.FrameCount;
+		}
+
+		/// <summary>Vertical texture-scaler offset that advances every mover from its baked phase row through the walk animation.</summary>
+		private static float AnimationOffsetW(Batch batch) =>
+			(float)AnimationFrameDelta(batch.Key) / FakeImpostorCache.FrameCount;
+
+		private static void ApplyAnimationArgs(SlotPair slots, float offsetW)
+		{
+			slots.A?.SetVectorArgument2(1f, 1f, 0f, offsetW);
+			slots.B?.SetVectorArgument2(1f, 1f, 0f, offsetW);
 		}
 
 		/// <summary>Completes the previous publishes: hides the old slots and only then the members' own quads, 
@@ -599,19 +617,6 @@ namespace Alliance.Common.Core.FakeArmy
 			batch.LastMoverRebuild = FakeAgent.TimeSeconds();
 			try
 			{
-				// Same material recipe as the individual impostor quads, with the texture-scaler branch enabled
-				// for the movers' walk args (statics carry identity args).
-				if (batch.Material == null)
-				{
-					// Always prefer the batch shader family when it resolves: with the offset flag
-					// off (mesh_vector_argument.w = 0) it renders identically to pbr_metallic, so
-					// toggling rigid mode later never needs a material swap. The per-batch height
-					// grid rides the free Diffuse2Map slot (bound when the grid is ensured).
-					Material material = FakeAgentImpostor.CreateImpostorMaterial(batchShader: FakeAgentImpostor.BatchShaderAvailable);
-					material.SetTexture(Material.MBTextureType.DiffuseMap, batch.Texture);
-					batch.Material = material;
-				}
-
 				// Build the replacement geometry BEFORE touching any live slot, so a builder failure leaves the previous mesh visible.
 				if (!moversOnly) RebuildSlot(batch, batch.Statics, BatchPair.Statics);
 				RebuildSlot(batch, batch.Movers, BatchPair.Movers);
@@ -634,6 +639,18 @@ namespace Alliance.Common.Core.FakeArmy
 
 		/// <summary>Shared mesh builder; Finalize() clears its lists, so sequential reuse is safe (all bakes run on the game thread).</summary>
 		private static readonly MeshBuilder _builder = new MeshBuilder();
+
+		/// <summary>Per-pair material on the batch shader family (or pbr_metallic fallback), bound to that pair's animation atlas.</summary>
+		private static Material EnsureBatchMaterial(Batch batch, BatchPair pair)
+		{
+			Material material = pair == BatchPair.Statics ? batch.IdleMaterial : batch.WalkMaterial;
+			if (material != null) return material;
+			material = FakeAgentImpostor.CreateImpostorMaterial(batchShader: RigidFormationMode);
+			material.SetTexture(Material.MBTextureType.DiffuseMap, pair == BatchPair.Statics ? batch.IdleTexture : batch.WalkTexture);
+			if (pair == BatchPair.Statics) batch.IdleMaterial = material;
+			else batch.WalkMaterial = material;
+			return material;
+		}
 
 		/// <summary>Rebuilds ONE mesh pair, then the double-buffered publish; an empty member set hides both slots. 
 		/// The MetaMesh vector args are RE-APPLIED after the publish (replacing the mesh content resets them).</summary>
@@ -667,9 +684,9 @@ namespace Alliance.Common.Core.FakeArmy
 				}
 				member.Yaw = member.Heading - view * (2f * (float)Math.PI / FakeImpostorCache.ViewCount);
 				member.View = view;
-				// Statics bake the idle tile; movers bake their own phase row so the shared Y offset keeps phases desynced
-				// (a uniform pose would lockstep the crowd).
-				int poseRow = statics ? FakeImpostorCache.IdleFrame : member.PhaseRow;
+				// Movers bake their own walk phase row so the shared vertical offset keeps phases desynced;
+				// statics use the idle atlas's single frame.
+				int poseRow = statics ? 0 : member.PhaseRow;
 				// Rigid movers bake ON the terrain (sane culling bounds) and carry the height above
 				// terrain in the vertex color - the shader computes the z from the heightmap per
 				// frame (stateless; see the functions file).
@@ -684,7 +701,7 @@ namespace Alliance.Common.Core.FakeArmy
 						catch { }
 					}
 				}
-				AddQuad(builder, bakeOrigin, member.Yaw, member.Width, member.Height, view, poseRow, bottomColor, topColor);
+				AddQuad(builder, bakeOrigin, member.Yaw, member.Width, member.Height, view, poseRow, statics ? ImpostorAnimation.Idle : ImpostorAnimation.Walk, bottomColor, topColor);
 				Vec3 half = new Vec3(member.Width * 0.5f + RigidBoundsMargin, 0f, RigidBoundsMargin);
 				boundsMin = Vec3.Vec3Min(boundsMin, bakeOrigin - half - new Vec3(0f, member.Height + RigidBoundsMargin, 0f));
 				boundsMax = Vec3.Vec3Max(boundsMax, bakeOrigin + half + new Vec3(0f, member.Height + RigidBoundsMargin, 0f));
@@ -739,7 +756,7 @@ namespace Alliance.Common.Core.FakeArmy
 				return;
 			}
 			Mesh mesh = builder.Finalize();
-			mesh.SetMaterial(batch.Material);
+			mesh.SetMaterial(EnsureBatchMaterial(batch, pair));
 			// Padded external bounds: the GPU displaces vertices (march offset, terrain z), the
 			// engine culls by the CPU-side box - without the margin the displaced crowd vanishes
 			// whenever the baked box leaves the frustum.
@@ -762,9 +779,11 @@ namespace Alliance.Common.Core.FakeArmy
 			slots.PendingDisplay = true;
 			slots.UsingB = !slots.UsingB;
 			// Re-apply the vector args AFTER the mesh swap (replacing the mesh content resets them).
+			float animationOffsetW = statics ? 0f : AnimationOffsetW(batch);
+			hidden.SetVectorArgument2(1f, 1f, 0f, animationOffsetW);
+			visible.SetVectorArgument2(1f, 1f, 0f, animationOffsetW);
 			if (statics)
 			{
-				hidden.SetVectorArgument2(1f, 1f, 0f, 0f);
 				// The statics slots must NEVER carry the rigid-formation offset: their baked z is
 				// absolute, and a non-zero enable flag (the fresh MetaMesh default is NOT zero) would
 				// run the height correction on them with the white vertex color as grid UV.
@@ -773,12 +792,6 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			else
 			{
-				float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(batch.Key);
-				int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
-					% FakeImpostorCache.WalkFrameCount;
-				float offsetW = (float)delta / FakeImpostorCache.WalkFrameCount;
-				hidden.SetVectorArgument2(1f, 1f, 0f, offsetW);
-				visible.SetVectorArgument2(1f, 1f, 0f, offsetW);
 				// The baked positions are current at publish time, so the rigid offset restarts at zero;
 				// re-arm the mode here (every movers bake re-arms it; drift/recentering temporarily drop it).
 				if (RigidFormationMode && FakeAgentImpostor.BatchShaderAvailable && batch.MovingCount > 0)
@@ -804,24 +817,23 @@ namespace Alliance.Common.Core.FakeArmy
 				}
 				else
 				{
-					// Non-rigid bake (normal mode, fallback or batch fully settled): clear the enable
-					// flag on the NEW slot (the bake is absolute); the old slot keeps its own args.
+					// Non-rigid bake (native fallback or batch fully settled): reset the frame and clear
+					// the enable flag on the NEW slot (the bake is absolute); the old slot keeps its own state.
+					hidden.Frame = MatrixFrame.Identity;
 					hidden.SetVectorArgument(0f, 0f, 0f, 0f);
 				}
 			}
 		}
 
-		/// <summary>The walk pose a fake's member currently displays (baked row advanced by the shared args clock); 
+		/// <summary>The walk frame a fake's member currently displays (baked row advanced by the shared args clock);
 		/// -1 when the fake has no member record.</summary>
 		internal static int GetDisplayedWalkPose(FakeAgent fake)
 		{
 			Member member = fake?._batchMember;
 			if (member == null) return -1;
-			float cycleSeconds = FakeImpostorCache.GetWalkCycleSeconds(member.Owner.Key);
-			int delta = (int)(FakeAgent.TimeSeconds() / cycleSeconds * FakeImpostorCache.WalkFrameCount)
-				% FakeImpostorCache.WalkFrameCount;
-			return ((member.PhaseRow - delta) % FakeImpostorCache.WalkFrameCount + FakeImpostorCache.WalkFrameCount)
-				% FakeImpostorCache.WalkFrameCount;
+			int delta = AnimationFrameDelta(member.Owner.Key);
+			return ((member.PhaseRow - delta) % FakeImpostorCache.FrameCount + FakeImpostorCache.FrameCount)
+				% FakeImpostorCache.FrameCount;
 		}
 
 		/// <summary>Flags a fake's member as moving (called from MoveTo); one urgent rebuild moves it from the statics to the movers pair.</summary>
@@ -878,9 +890,9 @@ namespace Alliance.Common.Core.FakeArmy
 		/// (same vertex layout as the individual impostor quad). For rigid movers the vertex color
 		/// carries the height-above-terrain the shader adds to the heightmap: r = 0 bottom / 255 top,
 		/// g = quad height in 1/50 m units; anything else renders the baked z untouched.</summary>
-		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view, int pose, uint vertexColor, uint topVertexColor = 0xFFFFFFFF)
+		private static void AddQuad(MeshBuilder builder, Vec3 origin, float yaw, float width, float height, int view, int pose, ImpostorAnimation animation, uint vertexColor, uint topVertexColor = 0xFFFFFFFF)
 		{
-			FakeImpostorCache.GetTileUv(view, pose, out float uMin, out float uMax, out float vMin, out float vMax);
+			FakeImpostorCache.GetTileUv(view, pose, animation, out float uMin, out float uMax, out float vMin, out float vMax);
 			float cos = (float)Math.Cos(yaw);
 			float sin = (float)Math.Sin(yaw);
 			// Vertex normal: a 50/50 blend of the quad's face direction and world-up (GetQuadNormal's trig inlined).

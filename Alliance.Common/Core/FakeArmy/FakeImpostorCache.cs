@@ -13,11 +13,19 @@ using Path = System.IO.Path;
 
 namespace Alliance.Common.Core.FakeArmy
 {
-	/// <summary>Generates and caches impostor atlas textures for the FakeAgent Lod2 tier: 
-	/// a LOD1 fake is rendered view x pose into a per-key tableau whose render-target alpha IS the transparency, 
-	/// persisted as PNGs keyed by character/culture/colors/mounted.</summary>
+	/// <summary>Generates and caches impostor atlas textures for the FakeAgent Lod2 tier:
+	/// a LOD1 fake is rendered view x frame for each animation into a per-key tableau whose render-target alpha IS the transparency,
+	/// persisted as PNGs keyed by character/culture/variant and animation.</summary>
 	public static class FakeImpostorCache
 	{
+		internal static readonly ImpostorAnimation[] AllAnimations = { ImpostorAnimation.Idle, ImpostorAnimation.Walk };
+
+		internal static string AnimationName(ImpostorAnimation animation) =>
+			animation == ImpostorAnimation.Idle ? "idle" : "walk";
+
+		internal static string AtlasKey(string key, ImpostorAnimation animation) =>
+			key + "|" + AnimationName(animation);
+
 		internal class Request
 		{
 			public string Key;
@@ -29,8 +37,25 @@ namespace Alliance.Common.Core.FakeArmy
 			public float CaptureScale = 1f;
 		}
 
+		private sealed class AtlasSet
+		{
+			public Texture Idle;
+			public Texture Walk;
+
+			public Texture Get(ImpostorAnimation animation) =>
+				animation == ImpostorAnimation.Idle ? Idle : Walk;
+
+			public void Set(ImpostorAnimation animation, Texture texture)
+			{
+				if (animation == ImpostorAnimation.Idle) Idle = texture;
+				else Walk = texture;
+			}
+
+			public bool Complete => Idle != null && Walk != null;
+		}
+
 		private static readonly Queue<Request> _pending = new Queue<Request>();
-		private static readonly Dictionary<string, Texture> _textures = new Dictionary<string, Texture>();
+		private static readonly Dictionary<string, AtlasSet> _atlases = new Dictionary<string, AtlasSet>(StringComparer.Ordinal);
 		private static readonly List<FakeAgent> _waitingImpostors = new List<FakeAgent>();
 		/// <summary>Original request per key, so a failed key can be re-queued for a fresh capture.</summary>
 		private static readonly Dictionary<string, Request> _requestByKey = new Dictionary<string, Request>();
@@ -50,103 +75,82 @@ namespace Alliance.Common.Core.FakeArmy
 		private static bool _viewDumped;
 		private static int _graceFrames;
 		private static int _captureFrame;
+		private static ImpostorAnimation _captureAnimation;
 
 		/// <summary>Impostor views packed into one atlas, captured by rotating the model in 45° steps.</summary>
 		internal const int ViewCount = 8;
-		/// <summary>Per-tile capture resolution; the atlas is (ViewCount + 1) tiles wide and WalkFrameCount tiles tall.</summary>
+		/// <summary>Per-tile capture resolution; atlases are ViewCount tiles wide and their animation's frame count tiles tall.</summary>
 		internal const int TileWidth = 128;
 		internal const int TileHeight = 256;
-		internal const int AtlasWidth = (ViewCount + 1) * TileWidth;
-		internal const int AtlasHeight = WalkFrameCount * TileHeight;
+		/// <summary>Walk frames sampled per view (grid rows); args vertical offsets wrap over exactly these rows.</summary>
+		internal const int FrameCount = 16;
+		/// <summary>Idle is static, so only its first frame is baked (one row per view).</summary>
+		internal const int IdleFrameCount = 1;
+		internal static int FrameCountFor(ImpostorAnimation animation) => animation == ImpostorAnimation.Idle ? IdleFrameCount : FrameCount;
+		internal const int AtlasWidth = ViewCount * TileWidth;
+		internal static int AtlasHeightFor(ImpostorAnimation animation) => FrameCountFor(animation) * TileHeight;
 		/// <summary>UV inset (atlas pixels) per tile, so bilinear sampling never reaches the neighbouring tile.</summary>
 		private const float TileInsetPixels = 2f;
-		/// <summary>Walk-cycle poses sampled per view (grid rows); the movers' args offset wraps over exactly these rows.</summary>
-		internal const int WalkFrameCount = 16;
-		/// <summary>Frame index of the idle pose, which lives in the atlas idle column (left strip).</summary>
-		internal const int IdleFrame = 16;
-		internal const int FrameCount = WalkFrameCount + 1;
 
-		/// <summary>Atlas tile UV rectangle of a frame index and view (the idle frame selects the left strip).</summary>
-		internal static void GetTileUv(int view, int frame, out float uMin, out float uMax, out float vMin, out float vMax)
+		/// <summary>Atlas tile UV rectangle of a frame index and view, sized to that animation's atlas grid.</summary>
+		internal static void GetTileUv(int view, int frame, ImpostorAnimation animation, out float uMin, out float uMax, out float vMin, out float vMax)
 		{
 			view &= ViewCount - 1;
-			frame %= FrameCount;
-			if (frame < 0) frame += FrameCount;
+			int frameCount = FrameCountFor(animation);
+			frame %= frameCount;
+			if (frame < 0) frame += frameCount;
 			float uInset = TileInsetPixels / AtlasWidth;
-			float vInset = TileInsetPixels / AtlasHeight;
-			bool idle = frame >= WalkFrameCount;
-			int column = idle ? 0 : 1 + view;
-			int row = idle ? view : frame;
-			uMin = (float)column / (ViewCount + 1) + uInset;
-			uMax = (float)(column + 1) / (ViewCount + 1) - uInset;
-			vMax = 1f - (float)row / WalkFrameCount - vInset;
-			vMin = vMax - 1f / WalkFrameCount + 2f * vInset;
+			float vInset = TileInsetPixels / AtlasHeightFor(animation);
+			uMin = (float)view / ViewCount + uInset;
+			uMax = (float)(view + 1) / ViewCount - uInset;
+			vMax = 1f - (float)frame / frameCount - vInset;
+			vMin = vMax - 1f / frameCount + 2f * vInset;
 		}
 
-		internal static void GetViewUv(int view, out float uMin, out float uMax, out float vMin, out float vMax) =>
-			GetTileUv(view, IdleFrame, out uMin, out uMax, out vMin, out vMax);
-
-		/// <summary>Texture-scaler args for an atlas tile, under the calibrated semantics UV' = UV * (x,y) + (z,w) 
-		/// (z: view column shift, w: pose row shift).</summary>
-		internal static void GetTileArgs(int view, int frame, out float x, out float y, out float z, out float w)
+		/// <summary>Texture-scaler args for an atlas tile, under the calibrated semantics UV' = UV * (x,y) + (z,w):
+		/// maps the normalized base quad UVs to the target tile rectangle of the animation's atlas.</summary>
+		internal static void GetTileArgs(int view, int frame, ImpostorAnimation animation, out float x, out float y, out float z, out float w)
 		{
-			view &= ViewCount - 1;
-			frame %= FrameCount;
-			if (frame < 0) frame += FrameCount;
-			x = 1f;
-			y = 1f;
-			if (frame >= WalkFrameCount)
-			{
-				z = 0f;
-				w = -(float)view / WalkFrameCount;
-				return;
-			}
-			z = (float)(1 + view) / (ViewCount + 1);
-			w = -(float)frame / WalkFrameCount;
+			GetTileUv(view, frame, animation, out float uMin, out float uMax, out float vMin, out float vMax);
+			x = uMax - uMin;
+			y = vMax - vMin;
+			z = uMin;
+			w = vMin;
 		}
 
-		private const float DefaultWalkCycleSeconds = 1f;
-		/// <summary>Per-key walk clip duration (seconds); the dwell per pose is duration / WalkFrameCount.</summary>
+		private const float DefaultCycleSeconds = 1f;
+		/// <summary>Per-key walk clip duration (seconds); the dwell per frame is duration / FrameCount.</summary>
 		private static readonly Dictionary<string, float> _walkCycleSeconds = new Dictionary<string, float>(StringComparer.Ordinal);
-		/// <summary>Per-key lockstep offset (key hash mod WalkFrameCount).</summary>
-		private static readonly Dictionary<string, int> _walkFrameOffsetByKey = new Dictionary<string, int>(StringComparer.Ordinal);
 
 		internal static void SetWalkCycleSeconds(string key, float seconds)
 		{
+			// Reject implausible durations (unloaded/invalid clips): too short flickers, too long freezes movers.
 			if (string.IsNullOrEmpty(key) || seconds < 0.2f || seconds > 10f) return;
 			_walkCycleSeconds[key] = seconds;
-			_walkFrameOffsetByKey[key] = (key.GetHashCode() & 0x7fffffff) % WalkFrameCount;
 		}
 
-		private static float WalkCycleSeconds(string key)
+		internal static float GetWalkCycleSeconds(string key)
 		{
 			if (!string.IsNullOrEmpty(key) && _walkCycleSeconds.TryGetValue(key, out float seconds)) return seconds;
-			return DefaultWalkCycleSeconds;
+			return DefaultCycleSeconds;
 		}
 
-		internal static float GetWalkCycleSeconds(string key) => WalkCycleSeconds(key);
-
-		internal static int GetWalkFrameOffset(string key)
-		{
-			return key != null && _walkFrameOffsetByKey.TryGetValue(key, out int offset) ? offset : 0;
-		}
-
-		/// <summary>Walk pose from the fake's cached cycle/offset; the shared clock is refreshed every 256 calls.</summary>
+		/// <summary>Walk animation frame from the fake's cached cycle/offset; the shared clock is refreshed every 256 calls.</summary>
 		internal static int CurrentWalkFrameFor(FakeAgent fake)
 		{
-			if (_walkCallCounter-- <= 0)
+			if (_frameCallCounter-- <= 0)
 			{
-				_walkNow = System.Diagnostics.Stopwatch.GetTimestamp() * (1.0 / System.Diagnostics.Stopwatch.Frequency);
-				_walkCallCounter = 256;
+				_frameNow = System.Diagnostics.Stopwatch.GetTimestamp() * (1.0 / System.Diagnostics.Stopwatch.Frequency);
+				_frameCallCounter = 256;
 			}
-			double phase = _walkNow / System.Math.Max(fake._walkCycleSecondsCached, 0.01f) * WalkFrameCount;
+			double phase = _frameNow / System.Math.Max(fake._walkCycleSecondsCached, 0.01f) * FrameCount;
 			// Counting down plays the captured gait forward (the grid rows map to clip time in reverse).
 			// Same formula as the batched movers' pose, so a fake keeps its phase across the individual/batched boundary.
-			return ((fake._walkFrameOffsetCached - (int)phase) % WalkFrameCount + WalkFrameCount) % WalkFrameCount;
+			return ((fake._impostorFrameOffset - (int)phase) % FrameCount + FrameCount) % FrameCount;
 		}
 
-		private static double _walkNow;
-		private static int _walkCallCounter;
+		private static double _frameNow;
+		private static int _frameCallCounter;
 
 		/// <summary>Picks the captured view sector (0 in front) for a heading seen from the camera.</summary>
 		internal static int GetViewIndex(float headingYaw, Vec3 origin, Vec3 cameraOrigin)
@@ -163,27 +167,58 @@ namespace Alliance.Common.Core.FakeArmy
 			return (int)Math.Floor(relative / sectorSize + 0.5f) & (ViewCount - 1);
 		}
 
-		/// <summary>Impostor texture key; the mounted flag is part of it (mounted captures use a wider frame).</summary>
+		/// <summary>Impostor key; optional variants only append a marker when active (mounted captures use a wider frame, swapped colors need their own atlas).</summary>
 		public static string KeyOf(AllianceData.CharacterDefinition character, string cultureId, bool swapColors, bool mounted)
 		{
-			return $"{character?.Id}|{cultureId}|{swapColors}|{mounted}";
+			string key = $"{character?.Id}|{cultureId}";
+			if (mounted) key += "|mounted";
+			if (swapColors) key += "|swapped";
+			return key;
 		}
 
-		public static Texture GetCached(string key)
+		private static Texture GetAtlas(string key, ImpostorAnimation animation)
 		{
-			return key != null && _textures.TryGetValue(key, out Texture texture) ? texture : null;
+			return key != null && _atlases.TryGetValue(key, out AtlasSet set) ? set.Get(animation) : null;
 		}
 
-		public static Texture GetAnyCached()
+		internal static bool GetAtlases(string key, out Texture idle, out Texture walk)
 		{
-			foreach (Texture texture in _textures.Values) return texture;
-			return null;
+			idle = null;
+			walk = null;
+			if (key == null || !_atlases.TryGetValue(key, out AtlasSet set) || !set.Complete) return false;
+			idle = set.Idle;
+			walk = set.Walk;
+			return true;
+		}
+
+		internal static bool GetAnyCached(out Texture idle, out Texture walk)
+		{
+			foreach (AtlasSet set in _atlases.Values)
+			{
+				if (!set.Complete) continue;
+				idle = set.Idle;
+				walk = set.Walk;
+				return true;
+			}
+			idle = null;
+			walk = null;
+			return false;
+		}
+
+		private static void SetAtlas(string key, ImpostorAnimation animation, Texture texture)
+		{
+			if (!_atlases.TryGetValue(key, out AtlasSet set))
+			{
+				set = new AtlasSet();
+				_atlases[key] = set;
+			}
+			set.Set(animation, texture);
 		}
 
 		/// <summary>Walk poses where the legs are together, so a walk-to-idle switch reads as a step settle.</summary>
 		internal static bool IsBlendFriendlyPose(int pose)
 		{
-			pose = ((pose % WalkFrameCount) + WalkFrameCount) % WalkFrameCount;
+			pose = ((pose % FrameCount) + FrameCount) % FrameCount;
 			return pose == 5 || pose == 6 || pose == 14 || pose == 15;
 		}
 
@@ -203,7 +238,7 @@ namespace Alliance.Common.Core.FakeArmy
 		public static bool Enqueue(FakeAgent impostor, AllianceData.CharacterDefinition character, string cultureId, bool swapColors, int equipmentSeed, bool mounted)
 		{
 			string key = KeyOf(character, cultureId, swapColors, mounted);
-			if (_textures.ContainsKey(key) || _inFlight.Contains(key) || _pending.Any(r => r.Key == key))
+			if (GetAtlases(key, out _, out _) || _inFlight.Contains(key) || _pending.Any(r => r.Key == key))
 			{
 				Register(impostor);
 				return true;
@@ -214,7 +249,7 @@ namespace Alliance.Common.Core.FakeArmy
 				ServeFromDiskIfAvailable(key);
 				return true;
 			}
-			if (_textures.Count + _pending.Count + _inFlight.Count >= MaxTextures)
+			if (_atlases.Count + _pending.Count + _inFlight.Count >= MaxTextures)
 			{
 				if (!_textureCapLogged)
 				{
@@ -243,9 +278,10 @@ namespace Alliance.Common.Core.FakeArmy
 		public static bool IsKeyAvailable(string key)
 		{
 			if (string.IsNullOrEmpty(key)) return false;
-			if (_textures.ContainsKey(key)) return true;
+			if (GetAtlases(key, out _, out _)) return true;
 			if (_keyAvailability.TryGetValue(key, out bool available)) return available;
-			available = FakeImpostorFiles.IsCompletePng(FakeImpostorFiles.AlphaPath(key))
+			available = FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Idle)
+				&& FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Walk)
 				&& FakeImpostorFiles.TryLoadFrameHeight(key, out _);
 			_keyAvailability[key] = available;
 			return available;
@@ -254,14 +290,14 @@ namespace Alliance.Common.Core.FakeArmy
 		private static void ServeFromDiskIfAvailable(string key)
 		{
 			if (string.IsNullOrEmpty(key) || !_diskServeAttempted.Add(key)) return;
-			if (_textures.ContainsKey(key) || _inFlight.Contains(key)) return;
+			if (GetAtlases(key, out _, out _) || _inFlight.Contains(key)) return;
 			try
 			{
-				if (!TryServeFromPersistedAlpha(key)) return;
-				if (_textures.TryGetValue(key, out Texture texture))
+				if (!TryServeFromPersistedAtlases(key)) return;
+				if (GetAtlases(key, out _, out _))
 				{
-					Log($"[FakeImpostorCache] '{key}' served from the pre-baked atlas on disk.", LogLevel.Debug);
-					AssignTexture(key, texture);
+					Log($"[FakeImpostorCache] '{key}' served from the pre-baked atlases on disk.", LogLevel.Debug);
+					AssignTextures(key);
 				}
 			}
 			catch (Exception ex)
@@ -276,7 +312,7 @@ namespace Alliance.Common.Core.FakeArmy
 		{
 			bool mounted = FakeAgentImpostor.IsMountedRoster(null, character, equipmentSeed);
 			string key = KeyOf(character, cultureId, swapColors, mounted);
-			if (_textures.ContainsKey(key) || _inFlight.Contains(key) || _pending.Any(r => r.Key == key)) return false;
+			if (GetAtlases(key, out _, out _) || _inFlight.Contains(key) || _pending.Any(r => r.Key == key)) return false;
 			Request request = new Request { Key = key, Character = character, CultureId = cultureId, SwapColors = swapColors, EquipmentSeed = equipmentSeed, Mounted = mounted };
 			_requestByKey[key] = request;
 			_pending.Enqueue(request);
@@ -314,19 +350,19 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				case Phase.Idle:
 					ProcessOneDumpedKey();
-					// Try the persisted PNG from a previous session first - a hit skips the whole generation.
-					if (_pending.Count > 0 && TryServeFromPersistedAlpha(_pending.Peek().Key))
+					// Try the persisted PNGs from a previous session first - a hit skips the whole generation.
+					if (_pending.Count > 0 && TryServeFromPersistedAtlases(_pending.Peek().Key))
 					{
 						Request served = _pending.Dequeue();
-						AssignTexture(served.Key, _textures[served.Key]);
+						AssignTextures(served.Key);
 						break;
 					}
 					if (_pending.Count == 0)
 					{
-						if (!_generationSummaryLogged && _textures.Count > 0)
+						if (!_generationSummaryLogged && _atlases.Count > 0)
 						{
 							_generationSummaryLogged = true;
-							Log($"[FakeImpostorCache] impostor generation complete ({_textures.Count} textures cached).", LogLevel.Warning);
+							Log($"[FakeImpostorCache] impostor generation complete ({_atlases.Count} atlas set(s) cached).", LogLevel.Warning);
 						}
 						return;
 					}
@@ -345,29 +381,37 @@ namespace Alliance.Common.Core.FakeArmy
 				case Phase.WaitingRender:
 					if (_renderFrames >= 2)
 					{
-						// One dump per view and pose; SaveToFile is asynchronous, so each dump gets grace frames before the model rotates / pose swaps.
+						// One dump per animation, view and frame; SaveToFile is asynchronous, so each dump gets grace frames before the model rotates / pose swaps.
 						if (!_viewDumped)
 						{
-							DumpTexture(FakeImpostorFiles.ViewDumpPath(_current.Key, _viewIndex, _captureFrame));
+							DumpTexture(FakeImpostorFiles.ViewDumpPath(_current.Key, _captureAnimation, _viewIndex, _captureFrame));
 							_viewDumped = true;
 							_graceFrames = 2;
 						}
 						else if (_graceFrames > 0) _graceFrames--;
 						else
 						{
-							if (++_captureFrame >= FrameCount)
+							if (++_captureFrame >= FrameCountFor(_captureAnimation))
 							{
 								_captureFrame = 0;
-								ApplyCapturePose(0);
 								if (++_viewIndex >= ViewCount)
 								{
 									_viewIndex = 0;
-									FinishCurrent();
-									return;
+									if (_captureAnimation == ImpostorAnimation.Idle)
+									{
+										_captureAnimation = ImpostorAnimation.Walk;
+										FakeImpostorCaptureScene.ApplyCaptureView(_model, 0);
+									}
+									else
+									{
+										FinishCurrent();
+										return;
+									}
 								}
-								FakeImpostorCaptureScene.ApplyCaptureView(_model, _viewIndex);
+								else FakeImpostorCaptureScene.ApplyCaptureView(_model, _viewIndex);
+								ApplyCapturePose(_captureAnimation, 0);
 							}
-							else ApplyCapturePose(_captureFrame);
+							else ApplyCapturePose(_captureAnimation, _captureFrame);
 							_renderFrames = 0;
 							_viewDumped = false;
 						}
@@ -381,28 +425,47 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		private static bool TryServeFromPersistedAlpha(string key)
+		/// <summary>True when the persisted atlases (or complete tile dumps) exist and are usable for this key. When
+		/// the engine loader answers null the key is still considered served: missing textures are loaded in the
+		/// background by <see cref="RetryPendingEngineLoads"/> instead of recapturing the whole key.</summary>
+		private static bool TryServeFromPersistedAtlases(string key)
 		{
-			if (_textures.ContainsKey(key)) return false;
-			string alphaPath = FakeImpostorFiles.AlphaPath(key);
-			if (!File.Exists(alphaPath))
+			if (GetAtlases(key, out _, out _)) return true;
+			string idlePath = FakeImpostorFiles.AtlasPath(key, ImpostorAnimation.Idle);
+			string walkPath = FakeImpostorFiles.AtlasPath(key, ImpostorAnimation.Walk);
+			if (!FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Idle) || !FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Walk))
 			{
-				// No keyed PNG yet: compose the atlas from the per-tile dumps instead of recapturing.
-				return TryLoadDumpedAtlas(key);
+				// No complete keyed PNG pair yet: compose the atlases from the per-tile dumps instead of recapturing.
+				return TryLoadDumpedAtlases(key);
 			}
 			try
 			{
 				if (!FakeImpostorFiles.TryLoadFrameHeight(key, out _)) return false;
-				Texture texture = LoadKeyedTexture(key, alphaPath);
-				if (texture == null) return false;
-				_textures[key] = texture;
+				// Missing engine textures are retried in the background; the files themselves are authoritative.
+				EnsureAtlasLoaded(key, ImpostorAnimation.Idle, idlePath);
+				EnsureAtlasLoaded(key, ImpostorAnimation.Walk, walkPath);
 				return true;
 			}
 			catch (Exception ex)
 			{
-				Log($"[FakeImpostorCache] loading the persisted transparent PNG for '{key}' failed ({ex.Message}).", LogLevel.Warning);
+				Log($"[FakeImpostorCache] loading the persisted transparent PNGs for '{key}' failed ({ex.Message}).", LogLevel.Warning);
 				return false;
 			}
+		}
+
+		private static bool EnsureAtlasLoaded(string key, ImpostorAnimation animation, string pngPath)
+		{
+			if (GetAtlas(key, animation) != null)
+			{
+				CancelEngineLoadRetry(key, animation);
+				return true;
+			}
+			Texture texture = LoadKeyedTexture(key, animation, pngPath);
+			if (texture == null) return false;
+			// Loaded through this path: drop any older retry so it cannot load and overwrite the atlas again.
+			CancelEngineLoadRetry(key, animation);
+			SetAtlas(key, animation, texture);
+			return true;
 		}
 
 		private static readonly Queue<string> _pendingDumpedKeys = new Queue<string>();
@@ -415,7 +478,7 @@ namespace Alliance.Common.Core.FakeArmy
 			string key = _pendingDumpedKeys.Dequeue();
 			try
 			{
-				if (TryLoadDumpedAtlas(key))
+				if (TryLoadDumpedAtlases(key))
 				{
 					_dumpRetryCounts.Remove(key);
 					_recaptureCounts.Remove(key);
@@ -444,23 +507,27 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Composes the atlas from the per-tile dumps and serves it; 
+		/// <summary>Composes the atlases from the per-tile dumps and serves them;
 		/// false while any dump is incomplete or the engine loader is not ready yet (caller retries).</summary>
-		private static bool TryLoadDumpedAtlas(string key)
+		private static bool TryLoadDumpedAtlases(string key)
 		{
 			// Also the retry point for async dumps: a tile file appearing one frame late is picked up, not recaptured.
 			FakeImpostorFiles.ComposeAtlases(key);
-			string alphaPath = FakeImpostorFiles.AlphaPath(key);
-			if (!FakeImpostorFiles.IsCompletePng(alphaPath)) return false;
-			byte[] pixels = FakeImpostorImage.LoadPngPixels(alphaPath, out int width, out int height);
-			FakeImpostorImage.LogSilhouetteFill(key, pixels, width, height, FakeImpostorFiles.GetStoredFrameHeight(key), _requestByKey.TryGetValue(key, out Request silhouetteRequest) ? silhouetteRequest.CaptureScale : 1f);
+			string idlePath = FakeImpostorFiles.AtlasPath(key, ImpostorAnimation.Idle);
+			string walkPath = FakeImpostorFiles.AtlasPath(key, ImpostorAnimation.Walk);
+			if (!FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Idle) || !FakeImpostorFiles.IsCompleteAtlas(key, ImpostorAnimation.Walk)) return false;
+			if (GetAtlas(key, ImpostorAnimation.Idle) == null)
+			{
+				byte[] pixels = FakeImpostorImage.LoadPngPixels(idlePath, out int width, out int height);
+				FakeImpostorImage.LogSilhouetteFill(key, pixels, width, height, FakeImpostorFiles.GetStoredFrameHeight(key), _requestByKey.TryGetValue(key, out Request silhouetteRequest) ? silhouetteRequest.CaptureScale : 1f);
+			}
 			// Null = the engine loader is not ready yet; retried.
-			Texture keyed = LoadKeyedTexture(key, alphaPath);
-			if (keyed == null) return false;
-			_textures[key] = keyed;
+			bool idleLoaded = EnsureAtlasLoaded(key, ImpostorAnimation.Idle, idlePath);
+			bool walkLoaded = EnsureAtlasLoaded(key, ImpostorAnimation.Walk, walkPath);
+			if (!idleLoaded || !walkLoaded) return false;
 			_inFlight.Remove(key);
 			FakeImpostorFiles.DeleteViewDumps(key);
-			AssignTexture(key, keyed);
+			AssignTextures(key);
 			return true;
 		}
 
@@ -476,26 +543,27 @@ namespace Alliance.Common.Core.FakeArmy
 		/// waiting impostors keep their registration.</summary>
 		private static void TryRequeueGeneration(string key)
 		{
-			if (!RuntimeGenerationEnabled) return;
+			if (!RuntimeGenerationEnabled || _current?.Key == key || _pending.Any(r => r.Key == key) || _pendingDumpedKeys.Contains(key)) return;
 			if (_recaptureCounts.TryGetValue(key, out int count) && count >= MaxRecapturesPerKey) return;
-			_recaptureCounts[key] = count + 1;
 			if (!_requestByKey.TryGetValue(key, out Request request)) return;
+			_recaptureCounts[key] = count + 1;
+			_atlases.Remove(key);
+			_inFlight.Remove(key);
+			CancelEngineLoadRetries(key);
 			_pending.Enqueue(request);
 			Log($"[FakeImpostorCache] '{key}' re-queued for a fresh capture (attempt {count + 1}/{MaxRecapturesPerKey}).", LogLevel.Warning);
 		}
 
-		private static bool _keyedSourceLogged;
-
-		/// <summary>Loads the keyed atlas through <see cref="Texture.CreateTextureFromPath"/> - the only loader that keeps the alpha channel; 
+		/// <summary>Loads a keyed atlas through <see cref="Texture.CreateTextureFromPath"/> - the only loader that keeps the alpha channel;
 		/// null when the native loader has nothing yet (retry queued).</summary>
-		private static Texture LoadKeyedTexture(string key, string pngPath)
+		private static Texture LoadKeyedTexture(string key, ImpostorAnimation animation, string pngPath)
 		{
-			Texture fromPath = TryCreateEngineTextureFromPath(pngPath, FakeImpostorCache.AtlasWidth, FakeImpostorCache.AtlasHeight);
+			Texture fromPath = TryCreateEngineTextureFromPath(pngPath, AtlasWidth, AtlasHeightFor(animation));
 			if (fromPath != null)
 			{
 				return fromPath;
 			}
-			ScheduleEngineLoadRetry(key, pngPath);
+			ScheduleEngineLoadRetry(key, animation, pngPath);
 			return null;
 		}
 
@@ -550,6 +618,7 @@ namespace Alliance.Common.Core.FakeArmy
 		private sealed class EngineLoadRetry
 		{
 			public string Key;
+			public ImpostorAnimation Animation;
 			public string FilePath;
 			public int Attempts;
 		}
@@ -557,54 +626,93 @@ namespace Alliance.Common.Core.FakeArmy
 		private static readonly Dictionary<string, EngineLoadRetry> _engineLoadRetries =
 			new Dictionary<string, EngineLoadRetry>();
 
-		private static void ScheduleEngineLoadRetry(string key, string filePath)
+		private static void ScheduleEngineLoadRetry(string key, ImpostorAnimation animation, string filePath)
 		{
 			if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(filePath)) return;
-			_engineLoadRetries[key] = new EngineLoadRetry { Key = key, FilePath = filePath };
+			string atlasKey = AtlasKey(key, animation);
+			// Re-scheduling the same key must not restart the attempt budget (the dump-retry path calls
+			// EnsureAtlasLoaded every tick, which would otherwise keep the 30-attempt timeout unreachable).
+			int attempts = _engineLoadRetries.TryGetValue(atlasKey, out EngineLoadRetry existing) ? existing.Attempts : 0;
+			_engineLoadRetries[atlasKey] = new EngineLoadRetry { Key = key, Animation = animation, FilePath = filePath, Attempts = attempts };
+		}
+
+		private static void CancelEngineLoadRetry(string key, ImpostorAnimation animation)
+		{
+			if (_engineLoadRetries.Count == 0) return;
+			_engineLoadRetries.Remove(AtlasKey(key, animation));
+		}
+
+		private static void CancelEngineLoadRetries(string key)
+		{
+			if (_engineLoadRetries.Count == 0) return;
+			List<string> entries = null;
+			foreach (EngineLoadRetry retry in _engineLoadRetries.Values)
+			{
+				if (retry.Key == key) (entries ??= new List<string>()).Add(AtlasKey(retry.Key, retry.Animation));
+			}
+			if (entries == null) return;
+			foreach (string entry in entries) _engineLoadRetries.Remove(entry);
 		}
 
 		private static void RetryPendingEngineLoads()
 		{
 			if (_engineLoadRetries.Count == 0) return;
+			List<EngineLoadRetry> retries = new List<EngineLoadRetry>(_engineLoadRetries.Values);
 			List<EngineLoadRetry> finished = null;
-			foreach (EngineLoadRetry retry in _engineLoadRetries.Values)
+			HashSet<string> failedKeys = null;
+			foreach (EngineLoadRetry retry in retries)
 			{
 				retry.Attempts++;
-				Texture texture = null;
-				if (File.Exists(retry.FilePath))
-				{
-					texture = TryCreateEngineTextureFromPath(retry.FilePath, FakeImpostorCache.AtlasWidth, FakeImpostorCache.AtlasHeight);
-				}
+				Texture texture = File.Exists(retry.FilePath)
+					? TryCreateEngineTextureFromPath(retry.FilePath, AtlasWidth, AtlasHeightFor(retry.Animation))
+					: null;
 				if (texture != null)
 				{
-					_textures[retry.Key] = texture;
-					AssignTexture(retry.Key, texture);
-					Log($"[FakeImpostorCache] engine texture loader served '{Path.GetFileName(retry.FilePath)}' after {retry.Attempts} frame(s) - impostor active.", LogLevel.Warning);
+					SetAtlas(retry.Key, retry.Animation, texture);
 					(finished ??= new List<EngineLoadRetry>()).Add(retry);
+					if (GetAtlases(retry.Key, out _, out _))
+					{
+						AssignTextures(retry.Key);
+						Log($"[FakeImpostorCache] engine texture loader served '{Path.GetFileName(retry.FilePath)}' after {retry.Attempts} frame(s) - impostor active.", LogLevel.Warning);
+					}
 				}
 				else if (retry.Attempts >= 30)
 				{
 					Log($"[FakeImpostorCache] engine texture loader never returned '{Path.GetFileName(retry.FilePath)}' - recapturing.", LogLevel.Warning);
-					TryRequeueGeneration(retry.Key);
+					(failedKeys ??= new HashSet<string>(StringComparer.Ordinal)).Add(retry.Key);
 					(finished ??= new List<EngineLoadRetry>()).Add(retry);
 				}
 			}
 			if (finished != null)
 			{
-				foreach (EngineLoadRetry retry in finished) _engineLoadRetries.Remove(retry.Key);
+				if (failedKeys != null)
+				{
+					// Drop sibling retries too: the key is recaptured as a whole.
+					foreach (EngineLoadRetry retry in retries)
+						if (failedKeys.Contains(retry.Key)) finished.Add(retry);
+				}
+				foreach (EngineLoadRetry retry in finished) _engineLoadRetries.Remove(AtlasKey(retry.Key, retry.Animation));
+			}
+			if (failedKeys != null)
+			{
+				foreach (string key in failedKeys) TryRequeueGeneration(key);
 			}
 		}
 
 		private static long _waitingSinceTimestamp;
 		private static bool _generationSummaryLogged;
 
-		private static void AssignTexture(string key, Texture texture)
+		private static void AssignTextures(string key)
 		{
+			if (!GetAtlases(key, out Texture idle, out Texture walk)) return;
 			for (int i = _waitingImpostors.Count - 1; i >= 0; i--)
 			{
 				FakeAgent impostor = _waitingImpostors[i];
 				if (impostor == null || !impostor.IsValid) { _waitingImpostors.RemoveAt(i); continue; }
-				if (impostor.ImpostorTextureKey == key) FakeAgentImpostor.OnImpostorTextureReady(impostor, texture);
+				if (impostor.ImpostorTextureKey != key) continue;
+				// Keep the waiter registered on failure so a later assignment can retry instead of losing the fake.
+				if (FakeAgentImpostor.OnImpostorTextureReady(impostor, idle, walk))
+					_waitingImpostors.RemoveAt(i);
 			}
 		}
 
@@ -614,13 +722,13 @@ namespace Alliance.Common.Core.FakeArmy
 			try
 			{
 				_inFlight.Add(request.Key);
+				CancelEngineLoadRetries(request.Key);
 				// A recapture must never compose the previous attempt's leftovers: SaveToFile is async and attempts reuse the same raw file names.
 				try
 				{
-					File.Delete(FakeImpostorFiles.AlphaPath(request.Key));
-					for (int view = 0; view < ViewCount; view++)
-						for (int pose = 0; pose < FrameCount; pose++)
-							File.Delete(FakeImpostorFiles.ViewDumpPath(request.Key, view, pose));
+					foreach (ImpostorAnimation animation in AllAnimations)
+						File.Delete(FakeImpostorFiles.AtlasPath(request.Key, animation));
+					FakeImpostorFiles.DeleteViewDumps(request.Key);
 				}
 				catch { }
 				// The capture scene is empty with our own lighting; the render target's alpha channel IS the transparency (clear color 0, no matte).
@@ -644,20 +752,20 @@ namespace Alliance.Common.Core.FakeArmy
 					return;
 				}
 				FakeImpostorCaptureScene.CalibrateModelFacing(_model, request);
-				SetWalkCycleSeconds(request.Key, FakeAgentHelper.GetCaptureWalkCycleSeconds(_model));
+				SetWalkCycleSeconds(request.Key, FakeAgentHelper.ResolveImpostorWalkCycleSeconds(_model, request.Character, request.EquipmentSeed, request.Mounted));
 				// Calibration may have corrected the entity yaw; the view captures are offsets around this corrected front.
 				request.CaptureScale = FakeImpostorCaptureScene.CaptureFrameScale(_model);
 				FakeImpostorCaptureScene._captureFrontYaw = FakeAgentHelper.ExtractYaw(_model.Root.GetGlobalFrame());
 				FakeImpostorCaptureScene.ApplyCaptureView(_model, 0);
+				_captureAnimation = ImpostorAnimation.Idle;
 				_captureFrame = 0;
-				ApplyCapturePose(0);
+				ApplyCapturePose(_captureAnimation, 0);
 				_pendingFrameHeight = FakeImpostorCaptureScene.FrameCamera(_model, request);
 				// EnsureTableau LAST so the settle runs with the new camera in place; LastCaptureRT is switched on first paint (a fresh RT is black).
 				EnsureTableau(FakeImpostorCaptureScene._scene);
 				_phase = Phase.Spawning;
 				_renderFrames = 0;
 				_viewIndex = 0;
-				_captureFrame = 0;
 				_viewDumped = false;
 				_graceFrames = 0;
 				_settleFrames = 0;
@@ -700,16 +808,11 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Samples one walk pose (evenly spaced over the clip cycle) or the idle pose and locks the skeleton there.</summary>
-		private static void ApplyCapturePose(int frame)
+		/// <summary>Samples one frame of the given animation clip and locks the skeleton there.</summary>
+		private static void ApplyCapturePose(ImpostorAnimation animation, int frame)
 		{
 			if (_model == null) return;
-			if (frame >= IdleFrame)
-			{
-				FakeAgentHelper.SetCapturePose(_model, idle: true, phase: 0f);
-				return;
-			}
-			FakeAgentHelper.SetCapturePose(_model, idle: false, phase: frame / (float)WalkFrameCount);
+			FakeAgentHelper.SetCapturePose(_model, idle: animation == ImpostorAnimation.Idle, phase: frame / (float)FrameCountFor(animation));
 		}
 
 		private static void AbortCurrent()
@@ -837,7 +940,8 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				FakeImpostorBatch.Clear();
 				FakeAgentImpostor.ClearImpostorMaterialCache();
-				_textures.Clear();
+				_atlases.Clear();
+				_walkCycleSeconds.Clear();
 				_inFlight.Clear();
 				_pending.Clear();
 				_requestByKey.Clear();
@@ -848,6 +952,7 @@ namespace Alliance.Common.Core.FakeArmy
 				_pendingDumpedKeys.Clear();
 				_diskServeAttempted.Clear();
 				_keyAvailability.Clear();
+				_frameCallCounter = 0;
 				// Park before nulling: the FSM may sit in Spawning/WaitingRender at mission end.
 				_phase = Phase.Idle;
 				ParkActiveView();
@@ -856,7 +961,12 @@ namespace Alliance.Common.Core.FakeArmy
 				_current = null;
 				_activeView = null;
 				_activeTexture = null;
-				_phase = Phase.Idle;
+				_captureAnimation = ImpostorAnimation.Idle;
+				_captureFrame = 0;
+				_viewIndex = 0;
+				_viewDumped = false;
+				_graceFrames = 0;
+				_renderFrames = 0;
 				_generationSummaryLogged = false;
 			}
 			catch (Exception ex)

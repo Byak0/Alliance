@@ -48,6 +48,11 @@ namespace Alliance.Common.Utilities
 			return Path.Combine(TaleWorlds.Engine.Utilities.GetBasePath(), "Shaders", "Sources");
 		}
 
+		public static string GetShaderCachePath()
+		{
+			return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Mount and Blade II Bannerlord", "Shaders", "CoreShaders");
+		}
+
 		private static string AppendDirectorySeparatorChar(string path)
 		{
 			// Append a slash only if the path is a directory and does not have a slash.

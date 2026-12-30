@@ -12,7 +12,7 @@ namespace Alliance.Common.Core.FakeArmy
 	/// <summary>Lod2 impostor runtime: quad material/geometry, texture application, view/pose animation, batching.</summary>
 	internal static class FakeAgentImpostor
 	{
-		/// <summary>Static impostors merge per texture key (FakeImpostorBatch, client only); false = individual quads.</summary>
+		/// <summary>Static impostors merge per impostor key (FakeImpostorBatch, client only); false = individual quads.</summary>
 		private const bool ImpostorBatching = true;
 		private static bool _batchJoinDiagnosticLogged;
 
@@ -45,17 +45,17 @@ namespace Alliance.Common.Core.FakeArmy
 			fake._body?.SetVisibilityExcludeParents(false);
 		}
 
-		/// <summary>Joins this impostor into its texture key's batch.</summary>
+		/// <summary>Joins this impostor into its impostor key's batch.</summary>
 		internal static void TryBatchJoin(FakeAgent fake)
 		{
 			if (!ImpostorBatching || fake._batched || !fake._allowBatching) return;
 			if (fake._tier != FakeAgent.FakeAgentTier.Lod2Impostor || !fake._impostorTextured) return;
 			if (fake.ImpostorTextureKey == null) return;
 #if !SERVER
-			Texture texture = FakeImpostorCache.GetCached(fake.ImpostorTextureKey);
+			bool haveAtlases = FakeImpostorCache.GetAtlases(fake.ImpostorTextureKey, out Texture idleTexture, out Texture walkTexture);
 			bool joined = false;
 			string refusal = null;
-			if (texture == null) refusal = "texture not cached (key rejected by the cap?)";
+			if (!haveAtlases) refusal = "atlases not cached (key rejected by the cap?)";
 			else if (!fake._visible) refusal = "fake is hidden";
 			else
 			{
@@ -64,7 +64,7 @@ namespace Alliance.Common.Core.FakeArmy
 				{
 					// Member origin from the fake's LOGICAL frame: a mover's parked body frame lags behind it.
 					MatrixFrame frame = new MatrixFrame(fake._frame.rotation * fake.FrameScale, fake._frame.origin);
-					joined = FakeImpostorBatch.TryJoin(fake, fake.ImpostorTextureKey, texture, frame, fake._impostorQuadWidth, fake._impostorQuadHeight);
+					joined = FakeImpostorBatch.TryJoin(fake, fake.ImpostorTextureKey, idleTexture, walkTexture, frame, fake._impostorQuadWidth, fake._impostorQuadHeight);
 					refusal = joined ? null : "TryJoin refused";
 				}
 			}
@@ -100,7 +100,8 @@ namespace Alliance.Common.Core.FakeArmy
 					fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake.FrameScale), true);
 					fake._impostorYawValid = false;
 					fake._impostorArgsView = -1;
-					fake._impostorArgsPose = -1;
+					fake._impostorArgsFrame = -1;
+					fake._impostorArgsAnimation = -1;
 				}
 				fake._body?.SetVisibilityExcludeParents(true);
 			}
@@ -157,15 +158,16 @@ namespace Alliance.Common.Core.FakeArmy
 			return material;
 		}
 
-		// Per-key SHARED material: tile selection lives in the per-mesh vector args.
+		// Per-key, per-animation SHARED material: the atlas is bound once, tile selection lives in the per-mesh vector args.
 		private static readonly Dictionary<string, Material> _impostorMaterialByKey = new Dictionary<string, Material>(StringComparer.Ordinal);
 
-		private static Material GetImpostorMaterialForKey(string key)
+		private static Material GetImpostorMaterialForKey(string key, ImpostorAnimation animation)
 		{
-			if (!_impostorMaterialByKey.TryGetValue(key, out Material material) || material == null)
+			string materialKey = FakeImpostorCache.AtlasKey(key, animation);
+			if (!_impostorMaterialByKey.TryGetValue(materialKey, out Material material) || material == null)
 			{
 				material = CreateImpostorMaterial();
-				_impostorMaterialByKey[key] = material;
+				_impostorMaterialByKey[materialKey] = material;
 			}
 			return material;
 		}
@@ -184,11 +186,11 @@ namespace Alliance.Common.Core.FakeArmy
 			bool mounted = IsMountedRoster(fake, character, equipmentSeed);
 			string key = FakeImpostorCache.KeyOf(character, fake._cultureId, swapColors, mounted);
 			fake.ImpostorTextureKey = key;
-			// Walk clip duration registered even for disk atlases: movers play poses at the real cadence.
-			FakeImpostorCache.SetWalkCycleSeconds(key, FakeAgentHelper.GetCaptureWalkCycleSeconds(fake));
+			// Walk clip duration registered even for disk atlases: movers play frames at the real cadence.
+			FakeImpostorCache.SetWalkCycleSeconds(key, FakeAgentHelper.ResolveImpostorWalkCycleSeconds(fake, character, equipmentSeed, mounted));
 			fake._walkCycleSecondsCached = FakeImpostorCache.GetWalkCycleSeconds(key);
-			// Per-fake walk offset (deterministic): keeps a crowd out of lockstep, survives LOD switches.
-			fake._walkFrameOffsetCached = Math.Abs(fake.Name.GetHashCode()) % FakeImpostorCache.WalkFrameCount;
+			// Per-fake phase offset (deterministic): keeps a crowd out of lockstep, survives LOD switches.
+			fake._impostorFrameOffset = (fake.Name.GetHashCode() & 0x7fffffff) % FakeImpostorCache.FrameCount;
 			// Parked-body reuse: re-show the fake's own quad built for this key instead of a full rebuild.
 			if (fake._parkedImpostorBody != null && fake._parkedImpostorBody.WeakEntity.IsValid)
 			{
@@ -203,10 +205,9 @@ namespace Alliance.Common.Core.FakeArmy
 			{
 				fake._body = fake._parkedImpostorBody;
 				fake._parkedImpostorBody = null;
-				Texture cachedNow = FakeImpostorCache.GetCached(key);
-				if (cachedNow != null)
+				if (FakeImpostorCache.GetAtlases(key, out Texture cachedIdleNow, out Texture cachedWalkNow))
 				{
-					OnImpostorTextureReady(fake, cachedNow);
+					OnImpostorTextureReady(fake, cachedIdleNow, cachedWalkNow);
 					return;
 				}
 				// Texture gone (session cache reset): fall through to the fresh creation path.
@@ -224,11 +225,11 @@ namespace Alliance.Common.Core.FakeArmy
 			fake._body.SetGlobalFrame(FakeAgentHelper.ScaleFrame(fake._frame, fake.FrameScale));
 			try
 			{
-				// One mesh for every view/pose: tile selection via per-mesh args, atlas bound by OnImpostorTextureReady.
-				Material material = GetImpostorMaterialForKey(key);
+				// One mesh for every view/frame: tile selection via per-mesh args, atlas bound by OnImpostorTextureReady.
+				Material material = GetImpostorMaterialForKey(key, ImpostorAnimation.Idle);
 				MetaMesh metaMesh = MetaMesh.CreateMetaMesh("FakeAgentImpostor_" + character.Id);
 				fake._impostorMaterial = material;
-				metaMesh.AddMesh(BuildImpostorQuad(material, fake._impostorBaseWidth, fake._impostorBaseHeight, 0, 0f, FakeImpostorCache.IdleFrame));
+				metaMesh.AddMesh(BuildImpostorQuad(material, fake._impostorBaseWidth, fake._impostorBaseHeight));
 				fake._body.AddMultiMesh(metaMesh);
 				metaMesh.SetVisibilityMask(ImpostorShadowVisibilityMask);
 			}
@@ -246,17 +247,16 @@ namespace Alliance.Common.Core.FakeArmy
 			fake._impostorTextured = false;
 			fake._body.SetVisibilityExcludeParents(false);
 
-			Texture cached = FakeImpostorCache.GetCached(key);
-			if (cached != null)
+			if (FakeImpostorCache.GetAtlases(key, out Texture cachedIdle, out Texture cachedWalk))
 			{
-				OnImpostorTextureReady(fake, cached);
+				OnImpostorTextureReady(fake, cachedIdle, cachedWalk);
 				return;
 			}
 			// Registers this fake as a texture waiter (no-op when the key is already queued).
 			if (FakeImpostorCache.Enqueue(fake, character, fake._cultureId, swapColors, equipmentSeed, mounted)) return;
-			// Texture cap reached - reuse a cached impostor texture rather than showing nothing.
-			Texture fallback = FakeImpostorCache.GetAnyCached();
-			if (fallback != null) OnImpostorTextureReady(fake, fallback);
+			// Texture cap reached - reuse cached impostor atlases rather than showing nothing.
+			if (FakeImpostorCache.GetAnyCached(out Texture fallbackIdle, out Texture fallbackWalk))
+				OnImpostorTextureReady(fake, fallbackIdle, fallbackWalk);
 			else Log($"{fake}: no impostor texture available yet for '{key}' (cap reached) - staying invisible until one is cached.", LogLevel.Warning);
 		}
 
@@ -284,21 +284,18 @@ namespace Alliance.Common.Core.FakeArmy
 			return new Vec3(-(float)Math.Sin(yaw) * horizontal, (float)Math.Cos(yaw) * horizontal, vertical);
 		}
 
-		/// <summary>Builds the atlas-backed quad; viewYaw rotates the geometry to the captured side.</summary>
-		private static Mesh BuildImpostorQuad(Material material, float width, float height, int view, float viewYaw, int frame)
+		/// <summary>Builds the atlas-backed quad with normalized UVs; per-mesh args map it to the animation, view and frame tile.</summary>
+		private static Mesh BuildImpostorQuad(Material material, float width, float height)
 		{
-			FakeImpostorCache.GetTileUv(view, frame, out float uMin, out float uMax, out float vMin, out float vMax);
 			MeshBuilder builder = new MeshBuilder();
 			// v=1 at the top: render targets sample bottom-up (top-at-v0 displayed agents upside down).
 			// U runs from the +X corner to the -X corner: a viewer facing the quad has +X on their left (else mirrored).
-			float cos = (float)Math.Cos(viewYaw);
-			float sin = (float)Math.Sin(viewYaw);
-			Vec3 normal = GetQuadNormal(viewYaw);
-			Vec3 halfRight = new Vec3(cos * width / 2f, sin * width / 2f, 0f);
-			int c0 = builder.AddFaceCorner(new Vec3(-halfRight.x, -halfRight.y, height), normal, new Vec2(uMax, vMax), 0xFFFFFFFF);
-			int c1 = builder.AddFaceCorner(new Vec3(halfRight.x, halfRight.y, height), normal, new Vec2(uMin, vMax), 0xFFFFFFFF);
-			int c2 = builder.AddFaceCorner(new Vec3(halfRight.x, halfRight.y, 0f), normal, new Vec2(uMin, vMin), 0xFFFFFFFF);
-			int c3 = builder.AddFaceCorner(new Vec3(-halfRight.x, -halfRight.y, 0f), normal, new Vec2(uMax, vMin), 0xFFFFFFFF);
+			Vec3 normal = GetQuadNormal(0f);
+			float halfWidth = width / 2f;
+			int c0 = builder.AddFaceCorner(new Vec3(-halfWidth, 0f, height), normal, new Vec2(1f, 1f), 0xFFFFFFFF);
+			int c1 = builder.AddFaceCorner(new Vec3(halfWidth, 0f, height), normal, new Vec2(0f, 1f), 0xFFFFFFFF);
+			int c2 = builder.AddFaceCorner(new Vec3(halfWidth, 0f, 0f), normal, new Vec2(0f, 0f), 0xFFFFFFFF);
+			int c3 = builder.AddFaceCorner(new Vec3(-halfWidth, 0f, 0f), normal, new Vec2(1f, 0f), 0xFFFFFFFF);
 			builder.AddFace(c0, c1, c2);
 			builder.AddFace(c0, c2, c3);
 			Mesh mesh = builder.Finalize();
@@ -306,30 +303,43 @@ namespace Alliance.Common.Core.FakeArmy
 			return mesh;
 		}
 
-		/// <summary>Applies the impostor texture and shows the quad (called by FakeImpostorCache; per-key shared material).</summary>
-		internal static void OnImpostorTextureReady(FakeAgent fake, Texture texture)
+		private static void ApplyImpostorMaterial(FakeAgent fake, Material material)
+		{
+			for (int i = 0; i < fake._body.MultiMeshComponentCount; i++)
+			{
+				MetaMesh metaMesh = fake._body.GetMetaMesh(i);
+				if (metaMesh == null) continue;
+				for (int j = 0; j < metaMesh.MeshCount; j++)
+				{
+					Mesh subMesh = metaMesh.GetMeshAtIndex(j);
+					if (subMesh == null) continue;
+					subMesh.SetMaterial(material);
+				}
+				metaMesh.ManualInvalidate();
+			}
+			fake._impostorMaterial = material;
+		}
+
+		/// <summary>Applies the per-key idle and walk atlases and shows the quad (called by FakeImpostorCache).
+		/// Returns true when the fake was consumed (applied, or no longer a valid Lod2 target) and false when
+		/// applying failed so the caller can keep its waiter registration for a retry.</summary>
+		internal static bool OnImpostorTextureReady(FakeAgent fake, Texture idleTexture, Texture walkTexture)
 		{
 			// A queued texture can land after a tier switch: never apply it to another tier's entity.
-			if (fake._tier != FakeAgent.FakeAgentTier.Lod2Impostor) return;
-			if (fake._body == null || !fake._body.WeakEntity.IsValid || texture == null) return;
+			if (fake._tier != FakeAgent.FakeAgentTier.Lod2Impostor) return true;
+			if (idleTexture == null || walkTexture == null) return false;
+			if (fake._body == null || !fake._body.WeakEntity.IsValid) return true;
 			try
 			{
-				Material material = GetImpostorMaterialForKey(fake.ImpostorTextureKey);
-				material.SetTexture(Material.MBTextureType.DiffuseMap, texture);
-				for (int i = 0; i < fake._body.MultiMeshComponentCount; i++)
-				{
-					MetaMesh metaMesh = fake._body.GetMetaMesh(i);
-					if (metaMesh == null) continue;
-					for (int j = 0; j < metaMesh.MeshCount; j++)
-					{
-						Mesh subMesh = metaMesh.GetMeshAtIndex(j);
-						if (subMesh == null) continue;
-						subMesh.SetMaterial(material);
-					}
-					metaMesh.ManualInvalidate();
-				}
-				// View/pose switches re-bind the args on this shared material's meshes.
-				fake._impostorMaterial = material;
+				Material idleMaterial = GetImpostorMaterialForKey(fake.ImpostorTextureKey, ImpostorAnimation.Idle);
+				idleMaterial.SetTexture(Material.MBTextureType.DiffuseMap, idleTexture);
+				Material walkMaterial = GetImpostorMaterialForKey(fake.ImpostorTextureKey, ImpostorAnimation.Walk);
+				walkMaterial.SetTexture(Material.MBTextureType.DiffuseMap, walkTexture);
+				ApplyImpostorMaterial(fake, idleMaterial);
+				// View/animation switches re-bind the args on the active shared material's mesh.
+				fake._impostorArgsView = -1;
+				fake._impostorArgsFrame = -1;
+				fake._impostorArgsAnimation = -1;
 				fake._impostorTextured = true;
 				// Size the quad to the texture's captured world height (auto-framed; quads are authored 1:2).
 				float frameHeight = FakeImpostorFiles.GetFrameHeight(fake.ImpostorTextureKey, fake._impostorBaseHeight == ImpostorMountedHeight);
@@ -342,14 +352,16 @@ namespace Alliance.Common.Core.FakeArmy
 				fake._body.GetMetaMesh(0)?.SetVisibilityMask(ImpostorShadowVisibilityMask);
 				fake._hiddenByBatch = false;
 				fake._body.SetVisibilityExcludeParents(fake._visible);
-				// Texture update on a batched fake: leave and re-join so the batch picks up the new texture/size.
+				// Texture update on a batched fake: leave and re-join so the batch picks up the new textures/size.
 				if (fake._batched) LeaveBatch(fake);
-				// Static impostors join their texture key's batch; joining hides the own quad.
+				// Static impostors join their impostor key's batch; joining hides the own quad.
 				TryBatchJoin(fake);
+				return true;
 			}
 			catch (Exception ex)
 			{
-				Log($"{fake}: applying the impostor texture failed ({ex.Message}).", LogLevel.Error);
+				Log($"{fake}: applying the impostor textures failed ({ex.Message}).", LogLevel.Error);
+				return false;
 			}
 		}
 
@@ -359,7 +371,7 @@ namespace Alliance.Common.Core.FakeArmy
 			return fake.CachedHeadingYaw;
 		}
 
-		/// <summary>Picks the atlas view and walk pose per heading (non-batched only, one native call per change).</summary>
+		/// <summary>Picks the atlas for the current animation, its view and frame (non-batched only, one native call per change).</summary>
 		internal static void RefreshImpostorView(FakeAgent fake, Vec3 cameraOrigin)
 		{
 			if (fake._batched || !fake._impostorTextured || fake._impostorMaterial == null) return;
@@ -370,17 +382,29 @@ namespace Alliance.Common.Core.FakeArmy
 				fake._impostorMeshSource = fake._body;
 				fake._impostorMetaMesh = fake._body.MultiMeshComponentCount > 0 ? fake._body.GetMetaMesh(0) : null;
 			}
+			ImpostorAnimation animation = fake._moveDestination.HasValue || fake._settlePending
+				? ImpostorAnimation.Walk
+				: ImpostorAnimation.Idle;
 			int view = FakeImpostorCache.GetViewIndex(GetImpostorHeading(fake), fake._frame.origin, cameraOrigin);
-			int pose = fake._moveDestination.HasValue || fake._settlePending
-				? FakeImpostorCache.CurrentWalkFrameFor(fake)
-				: FakeImpostorCache.IdleFrame;
-			if (view == fake._impostorArgsView && pose == fake._impostorArgsPose) return;
-			FakeImpostorCache.GetTileArgs(view, pose, out float x, out float y, out float z, out float w);
+			// Idle bakes only its first frame (no UV animation); only walking advances frames.
+			int frame = animation == ImpostorAnimation.Idle ? 0 : FakeImpostorCache.CurrentWalkFrameFor(fake);
+			if (view == fake._impostorArgsView && frame == fake._impostorArgsFrame && (int)animation == fake._impostorArgsAnimation) return;
+			Material material = GetImpostorMaterialForKey(fake.ImpostorTextureKey, animation);
+			if (!ReferenceEquals(fake._impostorMaterial, material)) ApplyImpostorMaterial(fake, material);
+			FakeImpostorCache.GetTileArgs(view, frame, animation, out float x, out float y, out float z, out float w);
 			fake._impostorMetaMesh?.SetVectorArgument2(x, y, z, w);
 			fake._impostorArgsView = view;
-			fake._impostorArgsPose = pose;
+			fake._impostorArgsFrame = frame;
+			fake._impostorArgsAnimation = (int)animation;
 		}
 
 #endif
+	}
+
+	/// <summary>Animation clips captured into separate impostor atlases.</summary>
+	internal enum ImpostorAnimation
+	{
+		Idle = 0,
+		Walk = 1,
 	}
 }

@@ -20,21 +20,25 @@ namespace Alliance.Common.Core.FakeArmy
 				int tileHeight = FakeImpostorCache.TileHeight;
 				float maxFill = 0f;
 				float maxWorldHeight = 0f;
+				int frameCount = Math.Max(1, height / tileHeight);
 				float[] viewWorldHeights = new float[FakeImpostorCache.ViewCount];
 				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
 				{
-					// Measure the idle column (left strip, one tile per view stacked) - walk poses share the framing.
-					int left = 0;
-					int top = view * tileHeight;
+					// Measure every frame tile of this view column; animation frames share the framing.
+					int tileLeft = view * tileWidth;
 					int minY = tileHeight, maxY = -1;
-					for (int y = 0; y < tileHeight; y++)
+					for (int frame = 0; frame < frameCount; frame++)
 					{
-						int row = ((top + y) * width + left) * 4;
-						for (int x = 0; x < tileWidth; x++)
+						int tileTop = frame * tileHeight;
+						for (int y = 0; y < tileHeight; y++)
 						{
-							if (pixels[row + x * 4 + 3] < 128) continue;
-							if (y < minY) minY = y;
-							if (y > maxY) maxY = y;
+							int row = ((tileTop + y) * width + tileLeft) * 4;
+							for (int x = 0; x < tileWidth; x++)
+							{
+								if (pixels[row + x * 4 + 3] < 128) continue;
+								if (y < minY) minY = y;
+								if (y > maxY) maxY = y;
+							}
 						}
 					}
 					if (maxY < 0) continue;
@@ -106,9 +110,9 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Composes the impostor atlas from the per-tile PNGs (tile i = view i % viewCount, pose i / viewCount); 
-		/// false when a tile is missing or the tiles do not share one size.</summary>
-		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int walkFrameCount, int tileWidth, int tileHeight, bool swapRedBlue = false)
+		/// <summary>Composes one animation impostor atlas from the per-tile PNGs (columns = views, rows = frames;
+		/// tile i = view i % viewCount, frame i / viewCount); false when a tile is missing or the tiles do not share one size.</summary>
+		internal static bool ComposeAtlas(string outputPath, IReadOnlyList<string> tilePaths, int viewCount, int frameCount, int tileWidth, int tileHeight, bool swapRedBlue = false)
 		{
 			try
 			{
@@ -130,17 +134,15 @@ namespace Alliance.Common.Core.FakeArmy
 					if (width != tileWidth || height != tileHeight) return false;
 				}
 				int rowBytes = tileWidth * 4;
-				int atlasWidth = tileWidth * (viewCount + 1);
-				// Exactly walkFrameCount rows so the movers' args Y offset wraps natively over the walk cycle.
-				int atlasHeight = tileHeight * walkFrameCount;
+				int atlasWidth = tileWidth * viewCount;
+				int atlasHeight = tileHeight * frameCount;
 				byte[] atlas = new byte[atlasWidth * atlasHeight * 4];
 				for (int i = 0; i < tiles.Length; i++)
 				{
 					int view = i % viewCount;
-					int pose = i / viewCount;
-					// Walk phases fill the grid columns (right of the idle strip); the idle capture stacks into the left column.
-					int destinationX = pose < walkFrameCount ? (1 + view) * tileWidth : 0;
-					int destinationY = pose < walkFrameCount ? pose * tileHeight : view * tileHeight;
+					int frame = i / viewCount;
+					int destinationX = view * tileWidth;
+					int destinationY = frame * tileHeight;
 					for (int y = 0; y < tileHeight; y++)
 					{
 						int source = y * rowBytes;
@@ -153,7 +155,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 			catch (Exception ex)
 			{
-				Log($"[FakeImpostorCache] composing the {viewCount}-view x {walkFrameCount}-pose atlas failed ({ex.Message}).", LogLevel.Debug);
+				Log($"[FakeImpostorCache] composing the {viewCount}-view x {frameCount}-frame atlas failed ({ex.Message}).", LogLevel.Debug);
 				return false;
 			}
 		}

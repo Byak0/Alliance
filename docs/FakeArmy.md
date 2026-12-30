@@ -13,7 +13,7 @@ A `FakeAgent` renders at one of three tiers (see `FakeAgent.FakeAgentTier`):
 |---|---|---|
 | Lod0 | Native body generator on an animation-bound skeleton: face morphs, skin tone, hair/beard, culture colors | Most expensive; client only, requires a Game (FaceGen); currently disabled by the auto-LOD (FaceGen asserts in live missions) |
 | Lod1 | Raw skeleton wearing body/clothing meshes + rigid weapons on hand/holster bones. No morph key | Moderate; budget-capped by the auto-LOD |
-| Lod2 | Heading-locked textured billboard (rider + mount) fed by a pre-generated texture atlas | One mesh + one draw call; for distant agents and very large crowds |
+| Lod2 | Heading-locked textured billboard (rider + mount) fed by pre-generated idle/walk atlases | One mesh + one draw call; for distant agents and very large crowds |
 
 Tiering is chosen at creation (`tier:` constructor parameter), switched at runtime through
 `FakeAgent.SetTier`, and managed automatically per camera distance for opt-in fakes
@@ -36,14 +36,14 @@ the main fidelity/FPS knob.
 | `FakeAgent.cs` | State, facade API, movement/tick/animation, tier switching, `TickAll` | public — the mod-facing API |
 | `FakeAgentHelper.cs` | Shared utilities: clip resolution, holster rigs, weapon frames, team colors, bone resolution | public — mod-facing |
 | `FakeAgentVisuals.cs` | Tier visual builders + all dressing (weapons, mounts, banners) | internal |
-| `FakeAgentImpostor.cs` | Per-fake Lod2 runtime: quad material/geometry, texture application, view/walk-pose animation, batch membership | internal |
+| `FakeAgentImpostor.cs` | Per-fake Lod2 runtime: quad material/geometry, idle/walk atlas application and switching, view selection, walk frame animation, batch membership | internal |
 | `FakeAgentTierManager.cs` | Automatic distance-based LOD (scan + frame-budgeted apply) | public |
 | `FakeAgentStore.cs` | Tracks fakes owned by persistent staged-extras groups | public |
 | `FakeImpostorCache.cs` | Impostor texture generation state machine + registry | public |
 | `FakeImpostorCaptureScene.cs` | Dedicated capture scene, camera, framing, calibration | internal |
 | `FakeImpostorImage.cs` | Pure pixel processing (PNG decode/encode, atlas composition) | internal |
 | `FakeImpostorFiles.cs` | File store/naming, frame-height sidecar, ProgramData staging | internal |
-| `FakeImpostorBatch.cs` | Merged meshes for STATIC impostors (one draw call per texture key) | public |
+| `FakeImpostorBatch.cs` | Merged meshes for statics (idle atlas) and movers (walk atlas) — one draw call per pair | public |
 | `FakeImpostorPreflight.cs` | Startup scan: enumerates expected impostor keys, reports missing atlases | public |
 | `ImpostorBakeTrigger.cs` | Menu-state detection + host dispatch (kit mission vs MP lobby background bake) | public |
 | `Bake/ImpostorBakeController.cs` | Bake-session lifecycle + progress (single owner for both host paths) | public |
@@ -56,8 +56,10 @@ the main fidelity/FPS knob.
 
 One capture at a time, streamed over frames, driven by `FakeImpostorCache.Tick()` from the
 host SubModules' `OnApplicationTick` (runs between missions too). Textures are keyed by
-character + culture + colors + mounted and persisted as PNGs in the module's own `Impostors`
-folder, so later sessions skip generation.
+character + culture, with optional `mounted` / `swapped` markers appended only when active,
+and persisted as two PNGs per key (`<key>-idle.png`, `<key>-walk.png`) in the module's own
+`Impostors` folder, so later sessions skip generation. Example:
+`mp_skirmisher_sturgia_troop_sturgia-idle.png`, `mp_skirmisher_sturgia_troop_sturgia-walk.png`.
 
 ### Scene
 
@@ -76,7 +78,7 @@ it. The RT preserves that alpha through postfx (verified: dumped alpha is strict
 0 background / 255 model) — the same mechanism native character tableaus use for transparent
 UI portraits. Each dumped tile IS the transparent texture:
 
-- 136 renders per key (8 views x (16 walk phases + 1 idle)), dumped to disk (render-target readback access-violates,
+- 136 renders per key (8 views x 1 idle frame + 8 views x 16 walk frames), dumped to disk (render-target readback access-violates,
   so pixels go through disk: `SaveToFile` -> System.Drawing decode -> compose -> re-save).
 - The former magenta/cyan two-background difference matte (two passes, backdrop quads,
   least-squares un-mix, fringe cleanup, alpha bleed) is fully deleted — it existed only because
@@ -88,22 +90,27 @@ UI portraits. Each dumped tile IS the transparent texture:
 
 ### Atlas
 
-The tableau is one tile (128x256); the render loop walks views x poses and dumps one PNG per
-tile, then `FakeImpostorImage.ComposeAtlas` pastes them into the final atlas:
+The tableau is one tile (128x256); the render loop captures one animation at a time (views x
+frames), dumps one PNG per tile, then `FakeImpostorImage.ComposeAtlas` pastes them into that
+animation's atlas. Every key owns two independent atlases:
 
-- An IDLE COLUMN on the left (one 128x256 tile per view, stacked), then one column per view
-  (8 sectors of 45°) holding the 16 evenly spaced walk phases as rows. The walk grid is
-  EXACTLY `WalkFrameCount` rows tall so the movers' args Y offset wraps natively over the
-  walk cycle (no idle frame inside the loop); statics/individual-idle sample the idle column.
-  Changing the layout requires bumping the store `FakeImpostorFiles.Version` (full re-bake).
+- Columns = the 8 view sectors (45° each); rows = `FrameCountFor(animation)` phases. The
+  walk atlas is 8 x 16 rows (evenly spaced walk phases); the idle atlas is 8 x 1 row (only
+  the first idle frame, since idle is static). Horizontal UV offset selects the view,
+  vertical offset plays the walk animation; `GetTileUv` / `GetTileArgs` take the animation
+  so each atlas's tile height/inset matches its grid.
 - Tile UVs are inset by 2 atlas texels (`TileInsetPixels`): sampling exactly on a tile
   boundary blended the quad's top edge with the bottom row of the tile above — a line of
   pixels across the top of every billboard.
 - Capture waits for `GameEntity.CheckResources` on the model (heads/armor stream in over a
   dozen frames; dumping earlier baked headless first poses), capped by `MaxSettleFrames`.
-- Walk-pose cadence = the captured walk clip's real duration
-  (`MBAnimation.GetAnimationDuration`), so the billboard animates at the real gait speed.
-- Changing the tile layout requires bumping the format tag in the file names.
+- Only the walk atlas is played over time, at the walk clip's real duration
+  (`MBAnimation.GetAnimationDuration`), so moving billboards animate at the real cadence.
+  The idle atlas has a single frame per view: it is never animated (the idle clip is a
+  long 10s+ loop, too long to play fluidly from 16 sampled frames).
+- Atlas files are named `<key>-<animation>.png` (`-idle` / `-walk`, with `_mounted` /
+  `_swapped` key markers when active); there is no format version tag — changing the tile
+  layout requires deleting the old PNGs and re-baking.
 
 ### Framing & calibration
 
@@ -130,9 +137,9 @@ screen:
    equipment roster seed (mounted variants come free from mounted rosters, `swapColors` off). Sweeping
    a scenario-referenced subset instead proved pointless: the bake must cover everything the
    mods define. Multiple roster seeds can collapse to the same key (same
-   mounted flag) - one atlas covers them, requests are deduped by key. A key is
-   "present" by the same test the runtime lazy path uses: complete atlas PNG **and**
-   readable `.frame` sidecar.
+   mounted flag) - one atlas set (idle + walk) covers them, requests are deduped by key. A key is
+   "present" by the same test the runtime lazy path uses: complete idle AND walk atlas PNGs **and**
+   a readable `.frame` sidecar.
 2. `ImpostorBakeTrigger.Tick()` (called from the Client and Editor SubModules'
    `OnApplicationTick`) waits for a menu state (`GameStateManager.Current.ActiveState is
    InitialState or LobbyState` — MP clients launched with `/multiplayer` go straight to the
@@ -158,8 +165,8 @@ screen:
    Kit auto attempts are bounded to two per session (a broken bake must not loop the host)
    and re-armed after each bake session, so a timed-out bake retries once at the next menu;
    the MP lobby bake runs once per session; a session's timeout scales with the key count
-   (`ImpostorBakeController`: 300 s floor + 20 s per expected key — a v3 atlas is 136 renders
-   per key, so a fixed cap stranded partial bakes). NOTE: an MP client's menu-time module set
+   (`ImpostorBakeController`: 300 s floor + 20 s per expected key — a key is 136 renders
+   (8 idle + 128 walk), so a fixed cap stranded partial bakes). NOTE: an MP client's menu-time module set
    is whatever the launcher selected (often just Native + Multiplayer + Alliance), so only
    those modules' content is swept there; and the Impostors store is per host module (the kit
    bakes into `Alliance.Editor/Impostors`, a client into `Alliance/Impostors`) - kit bakes do
@@ -185,7 +192,7 @@ screen:
    `[DefaultView]`, so regular missions are never touched.
 
 After one successful bake the atlases are on disk and every later launch serves them from
-disk instantly (`TryServeFromPersistedAlpha`), so the mission only appears when something is
+disk instantly (`TryServeFromPersistedAtlases`), so the mission only appears when something is
 actually missing. The capture pipeline itself is pumped by the host SubModule's
 `OnApplicationTick` exactly as in normal missions.
 
@@ -235,6 +242,9 @@ counter-swap can be dropped.
   baked shading and the in-game sun response agree per body side, while the world-up half
   dampens the brightness swing across crowd headings.
 - Published with visibility mask `DefaultStatic` (0x31) so the shadow passes receive them.
+- Each fake keeps one material per animation atlas and swaps material when it switches between
+  idle (single frame) and walk (animated frames); the per-mesh args map the normalized quad
+  UVs to the view column and frame row of that animation's atlas.
 - MOVING fakes STAY in their batch: the merged mesh bakes their current position/heading and
   walk-pose row at a DISTANCE-ADAPTIVE re-bake rate (`FakeImpostorBatch.FarMoverInterval`:
   the batch's nearest mover x 0.0008 s under a ~3 ms/frame time budget - used by the legacy
@@ -243,13 +253,14 @@ counter-swap can be dropped.
   rigid-formation shader removes re-bakes entirely - every LOD2 stays batched at any camera
   distance. This is what removed
   the movement bottleneck: 10k walkers used to render as ~10k individual draw submissions,
-  they now render inside a couple of dozen batch draw calls (two per texture key).
+  they now render inside a couple of dozen batch draw calls (two per impostor key).
   Kill switch: `FakeAgentImpostor.ImpostorBatching`.
 
 ## Batching
 
-`FakeImpostorBatch` merges every impostor of a texture key into ONE entity holding TWO
-double-buffered mesh pairs: a STATICS pair and a MOVERS pair — two draw calls per key instead
+`FakeImpostorBatch` merges every impostor of an impostor key into ONE entity holding TWO
+double-buffered mesh pairs: a STATICS pair (bound to the idle atlas) and a MOVERS pair (bound
+to the walk atlas) — two draw calls per key instead
 of 10k draw calls (draw-call submission was the crowd bottleneck). Rebuilds are double-buffered
 (a rebuild writes the hidden slot, publishes it, and hides the previous slot one tick later —
 hiding in the same tick blinked the whole batch). Budgets per frame: 8 urgent (static ghost
@@ -264,12 +275,14 @@ re-bake the movers pair at a DISTANCE-ADAPTIVE rate (the batch's nearest mover's
 re-baking every D x 0.0008 s to stay within ~1.5 px of its true position; the fixed interval
 starved far bakes into 15-20 cm steps and multi-second gaps). The statics pair is never
 touched during a march, so the standing crowd is rock stable — splitting the pairs is what
-fixed the far-crowd glitter). The walk cycle is NOT baked uniformly: every
-mover quad is baked at ITS OWN walk phase row (its random phase offset) of its view column, and
-the movers MetaMeshes' per-MetaMesh vector args slide the whole mesh down the rows per frame
-(the same mechanism individual impostors use for tile selection) — smooth pose animation at
-zero rebuild cost, per-member views AND phases preserved. The wrap is seamless: the walk grid
-is exactly the cycle's row count (idle lives in its own column, never sampled while moving).
+fixed the far-crowd glitter). Walk animation is NOT baked uniformly: every
+mover quad is baked at ITS OWN phase row (its random phase offset) of its view column in the
+walk atlas, and the movers MetaMeshes' per-MetaMesh vector args slide the whole mesh down the
+rows per frame (the same vertical-offset mechanism individual impostors use for animation).
+Statics bake the single idle frame row and their args stay static.
+Smooth walk animation at zero rebuild cost, per-member views AND phases preserved. The wrap is
+seamless: the walk atlas grid is exactly `FrameCount` rows tall and idle is a separate 8 x 1
+atlas (not a column of the walk atlas).
 Arrivals SETTLE: the member keeps animating until its displayed phase hits a blend-friendly
 pose (the legs-together passing poses) AND after the ground-Z glide lands, then switches to
 the statics pair — no mid-stride
@@ -278,11 +291,15 @@ pruning is a safety net (Despawn/Leave remove membership on the real paths) and 
 batch every 10 ticks. Kill switch: `FakeAgentImpostor.ImpostorBatching`.
 
 
-### Rigid-formation mover offsets (shader, working - benchmark F7 / AL_AUTO_BENCH)
+### Rigid-formation mover offsets (custom shader, default ON - F7 toggles native fallback)
 
 A custom shader family, `al_impostor_batch`, lets a formation march without mover
 re-bakes: the movers mesh is baked once, the C# translates it per frame, and the
-shader aligns every vertex to the engine terrain heightmap.
+shader aligns every vertex to the engine terrain heightmap. This custom-shader
+rigid mode is enabled by default (`RigidFormationMode = true`); benchmark F7
+toggles it off to compare against the backup native `pbr_metallic` shader and
+normal mover re-bakes. If `al_impostor_batch` fails to resolve, the native
+fallback is used automatically.
 
 Division of labor (validated in game):
 - XY translation - C# side. Each tick the batch pushes the moving members'
@@ -328,13 +345,15 @@ defines).
 Cache note: the engine keeps a per-user JIT shader cache in
 `C:\ProgramData\Mount and Blade II Bannerlord\Shaders\CoreShaders` - keyed on
 the shader name, NOT on include content: after any functions-file edit, delete
-the folder (it rebuilds).
+the folder (it rebuilds). `ShaderSourceDeployer` now deletes `PathHelper.GetShaderCachePath()`
+automatically whenever it detects and copies a changed shader source.
 
 Shader sources publication: the sources ship inside the module
 (`_Module\Shaders\Sources`, deployed to `Modules\<id>\Shaders\Sources` by the
 build) and are copied to the game root `Shaders\Sources` at SubModule load by
-`Alliance.Common\Utils\ShaderSourceDeployer` (only missing/differing files are
-copied; runs before any mission, hence before the JIT compile). The csproj no
+`Alliance.Common\Core\Utils\ShaderSourceDeployer` (only missing/differing files are
+copied; runs before any mission, hence before the JIT compile, and clears the shader cache
+when any source changed). The csproj no
 longer writes outside the module folder, so releases stay engine-agnostic.
 
 Formation integrity (C#):

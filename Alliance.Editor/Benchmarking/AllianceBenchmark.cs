@@ -578,20 +578,17 @@ namespace Alliance.Editor.Benchmarking
 			Log($"[AllianceBenchmark] impostor batches {(_impostorsHidden ? "HIDDEN" : "shown")} - compare the frame rate with F5 for the skeleton share.", LogLevel.Warning);
 		}
 
-		/// <summary>F7: rigid-formation mover offsets (custom al_impostor_batch shader family;
-		/// definition package in AssetPackages + sources in the game root Shaders/Sources, JIT-compiled
-		/// on first use). Watch the mover rebuild counter in the perf line: with the mode on, a
-		/// synchronized march should produce (almost) no re-bakes.</summary>
+		/// <summary>F7: toggle between the default custom al_impostor_batch shader + rigid-formation
+		/// offsets and the native pbr_metallic fallback + normal mover re-bakes. Watch the mover
+		/// rebuild counter in the perf line: default mode should produce (almost) no re-bakes.</summary>
 		private void ToggleRigidFormations()
 		{
-			if (!FakeImpostorBatch.RigidFormationMode && !FakeImpostorBatch.RigidShaderAvailable)
-			{
-				Log("[AllianceBenchmark] rigid-formation offsets unavailable: the al_impostor_batch shader family did not resolve (needs the definition package in AssetPackages + the sources in the game root Shaders/Sources).", LogLevel.Warning);
-				return;
-			}
 			FakeImpostorBatch.RigidFormationMode = !FakeImpostorBatch.RigidFormationMode;
 			FakeImpostorBatch.NotifyRigidModeChanged();
-			Log($"[AllianceBenchmark] rigid-formation offsets {(!FakeImpostorBatch.RigidFormationMode ? "OFF" : "ON")} - press PageUp and watch the mover rebuild counter.", LogLevel.Warning);
+			string mode = FakeImpostorBatch.RigidFormationMode
+				? (FakeImpostorBatch.RigidShaderAvailable ? "ON (custom al_impostor_batch)" : "ON (shader unavailable - native fallback)")
+				: "OFF (native pbr_metallic fallback)";
+			Log($"[AllianceBenchmark] custom batch shader/rigid formation {mode} - press PageUp and watch the mover rebuild counter.", LogLevel.Warning);
 		}
 
 		private void StartCrowd()
@@ -812,13 +809,10 @@ namespace Alliance.Editor.Benchmarking
 		private void ForceRigidModeOn()
 		{
 			if (FakeImpostorBatch.RigidFormationMode) return;
-			if (!FakeImpostorBatch.RigidShaderAvailable)
-			{
-				Log("[AllianceBenchmark] AUTO-RUN: rigid mode unavailable (shader family did not resolve) - marching as the baseline instead.", LogLevel.Warning);
-				return;
-			}
 			FakeImpostorBatch.RigidFormationMode = true;
 			FakeImpostorBatch.NotifyRigidModeChanged();
+			if (!FakeImpostorBatch.RigidShaderAvailable)
+				Log("[AllianceBenchmark] AUTO-RUN: custom batch shader did not resolve - using the native fallback for the march.", LogLevel.Warning);
 		}
 
 		private void SetMarchCamera()

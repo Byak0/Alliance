@@ -14,8 +14,6 @@ namespace Alliance.Common.Core.FakeArmy
 	/// so copies also go to a staging (ProgramData) folder.</summary>
 	internal static class FakeImpostorFiles
 	{
-		private const string Version = "3";
-
 		private static readonly Dictionary<string, float> _frameHeightByKey = new Dictionary<string, float>(StringComparer.Ordinal);
 
 		internal static string GetImpostorDirectory()
@@ -31,47 +29,95 @@ namespace Alliance.Common.Core.FakeArmy
 
 		internal static string StorePath(string fileName) => Path.Combine(GetImpostorDirectory(), fileName);
 
-		internal static string AlphaPath(string key) => StorePath(SafeFileName(key) + "_" + Version + ".png");
+		internal static string AtlasPath(string key, ImpostorAnimation animation) =>
+			StorePath(SafeFileName(key) + "-" + FakeImpostorCache.AnimationName(animation) + ".png");
 
-		internal static string ViewDumpPath(string key, int view, int pose) => StorePath(SafeFileName(key) + "_" + Version + "_v" + view + "_f" + pose + ".png");
+		internal static string ViewDumpPath(string key, ImpostorAnimation animation, int view, int frame) =>
+			StorePath(SafeFileName(key) + "-" + FakeImpostorCache.AnimationName(animation) + "_v" + view + "_f" + frame + ".png");
 
-		internal static bool IsCompletePng(string path)
+		internal static bool IsCompleteAtlas(string key, ImpostorAnimation animation) =>
+			IsCompletePng(AtlasPath(key, animation), FakeImpostorCache.AtlasWidth, FakeImpostorCache.AtlasHeightFor(animation));
+
+		internal static bool IsCompletePng(string path) => IsCompletePng(path, 0, 0);
+
+		/// <summary>Checks that a file is a structurally complete PNG: signature, a 13-byte IHDR chunk (width/height
+		/// when expected dimensions are given) and a terminating IEND chunk. SaveToFile is asynchronous, so a
+		/// header-only check would accept a file whose pixel data has not been flushed yet.</summary>
+		internal static bool IsCompletePng(string path, int expectedWidth, int expectedHeight)
 		{
 			try
 			{
-				if (!File.Exists(path)) return false;
-				if (new FileInfo(path).Length < 64) return false;
-				using (FileStream stream = new FileInfo(path).OpenRead())
+				FileInfo info = new FileInfo(path);
+				if (!info.Exists) return false;
+				// signature (8) + IHDR chunk (25) + IEND chunk (12); real PNGs also carry at least one IDAT chunk.
+				if (info.Length < 45) return false;
+				using (FileStream stream = info.OpenRead())
 				{
-					byte[] header = new byte[8];
-					if (stream.Read(header, 0, 8) < 8) return false;
-					return header[0] == 137 && header[1] == 80 && header[2] == 78 && header[3] == 71 && header[4] == 13 && header[5] == 10 && header[6] == 26 && header[7] == 10;
+					byte[] header = new byte[24];
+					if (!ReadFully(stream, header)) return false;
+					if (header[0] != 137 || header[1] != 80 || header[2] != 78 || header[3] != 71
+						|| header[4] != 13 || header[5] != 10 || header[6] != 26 || header[7] != 10) return false;
+					// First chunk must be IHDR with a length of 13 bytes.
+					if (header[8] != 0 || header[9] != 0 || header[10] != 0 || header[11] != 13) return false;
+					if (header[12] != (byte)'I' || header[13] != (byte)'H' || header[14] != (byte)'D' || header[15] != (byte)'R') return false;
+					if (expectedWidth > 0 && expectedHeight > 0)
+					{
+						int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+						int height = (header[20] << 24) | (header[21] << 16) | (header[22] << 8) | header[23];
+						if (width != expectedWidth || height != expectedHeight) return false;
+					}
+					stream.Seek(-12, SeekOrigin.End);
+					byte[] tail = new byte[12];
+					if (!ReadFully(stream, tail)) return false;
+					if (tail[0] != 0 || tail[1] != 0 || tail[2] != 0 || tail[3] != 0) return false;
+					if (tail[4] != (byte)'I' || tail[5] != (byte)'E' || tail[6] != (byte)'N' || tail[7] != (byte)'D') return false;
+					return true;
 				}
 			}
 			catch { return false; }
+		}
+
+		private static bool ReadFully(Stream stream, byte[] buffer)
+		{
+			int offset = 0;
+			while (offset < buffer.Length)
+			{
+				int read = stream.Read(buffer, offset, buffer.Length - offset);
+				if (read <= 0) return false;
+				offset += read;
+			}
+			return true;
 		}
 
 		internal static void DeleteViewDumps(string key)
 		{
 			try
 			{
-				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
-					for (int pose = 0; pose < FakeImpostorCache.FrameCount; pose++)
-						File.Delete(ViewDumpPath(key, view, pose));
+				foreach (ImpostorAnimation animation in FakeImpostorCache.AllAnimations)
+					for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
+						for (int frame = 0; frame < FakeImpostorCache.FrameCountFor(animation); frame++)
+							File.Delete(ViewDumpPath(key, animation, view, frame));
 			}
 			catch { }
 		}
 
-		/// <summary>Composes the transparent atlas from the per-view, per-pose dumps once every tile file is complete 
-		/// (idle column on the left, walk phases as rows); incomplete dumps are left for the retry path.</summary>
+		/// <summary>Composes each animation atlas from its per-view, per-frame dumps once every tile file is complete;
+		/// incomplete dumps are left for the retry path.</summary>
 		internal static void ComposeAtlases(string key)
 		{
-			List<string> tilePaths = new List<string>(FakeImpostorCache.ViewCount * FakeImpostorCache.FrameCount);
-			for (int pose = 0; pose < FakeImpostorCache.FrameCount; pose++)
-				for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
-					tilePaths.Add(ViewDumpPath(key, view, pose));
-			if (tilePaths.TrueForAll(IsCompletePng))
-				FakeImpostorImage.ComposeAtlas(AlphaPath(key), tilePaths, FakeImpostorCache.ViewCount, FakeImpostorCache.WalkFrameCount, FakeImpostorCache.TileWidth, FakeImpostorCache.TileHeight, FakeImpostorCache.SwapRedBlueCaptures);
+			foreach (ImpostorAnimation animation in FakeImpostorCache.AllAnimations)
+			{
+				if (IsCompleteAtlas(key, animation)) continue;
+				string atlasPath = AtlasPath(key, animation);
+				int frameCount = FakeImpostorCache.FrameCountFor(animation);
+				List<string> tilePaths = new List<string>(FakeImpostorCache.ViewCount * frameCount);
+				for (int frame = 0; frame < frameCount; frame++)
+					for (int view = 0; view < FakeImpostorCache.ViewCount; view++)
+						tilePaths.Add(ViewDumpPath(key, animation, view, frame));
+				if (!tilePaths.TrueForAll(IsCompletePng)) continue;
+				FakeImpostorImage.ComposeAtlas(atlasPath, tilePaths, FakeImpostorCache.ViewCount, frameCount,
+					FakeImpostorCache.TileWidth, FakeImpostorCache.TileHeight, FakeImpostorCache.SwapRedBlueCaptures);
+			}
 		}
 
 		internal static void SaveFrameHeight(string key, float height)

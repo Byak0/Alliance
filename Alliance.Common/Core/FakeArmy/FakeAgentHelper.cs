@@ -270,7 +270,7 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Capture support: poses the model for one impostor atlas row (idle row 0; walk rows for moving quads).</summary>
+		/// <summary>Capture support: poses the model at the given phase of the idle or walk clip for one atlas frame.</summary>
 		internal static void SetCapturePose(FakeAgent fake, bool idle, float phase)
 		{
 			try
@@ -281,13 +281,13 @@ namespace Alliance.Common.Core.FakeArmy
 				{
 					FakeAgent.DefaultClips mount = fake._mountedClips.Value.Mount;
 					FakeAgent.DefaultClips rider = fake._mountedClips.Value.Rider;
-					ApplyPose(fake.Root, idle ? mount.Idle : (mount.Walk ?? mount.Idle), idle ? 0f : phase);
-					ApplyPose(fake._body, idle ? rider.Idle : (rider.Walk ?? rider.Idle), idle ? 0f : phase);
+					ApplyPose(fake.Root, idle ? mount.Idle : (mount.Walk ?? mount.Idle), phase);
+					ApplyPose(fake._body, idle ? rider.Idle : (rider.Walk ?? rider.Idle), phase);
 				}
 				else
 				{
 					FakeAgent.DefaultClips clips = fake._bodyClips ?? FakeAgentHelper.ResolveBodyClips(FakeAgent.HumanActionSet);
-					ApplyPose(fake.Root, idle ? clips.Idle : (clips.Walk ?? clips.Idle), idle ? 0f : phase);
+					ApplyPose(fake.Root, idle ? clips.Idle : (clips.Walk ?? clips.Idle), phase);
 				}
 			}
 			catch (Exception ex)
@@ -312,28 +312,56 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>Capture support: duration (s) of the captured walk clip; mounted reports the mount gait.</summary>
-		internal static float GetCaptureWalkCycleSeconds(FakeAgent fake)
+		/// <summary>Capture/runtime support: walk clip duration (s) driving the walk atlas playback of a key.</summary>
+		internal static float ResolveImpostorWalkCycleSeconds(FakeAgent fake, AllianceData.CharacterDefinition character, int equipmentSeed, bool mounted)
+		{
+			FakeAgent.DefaultClips clips = ResolveImpostorClips(fake, character, equipmentSeed, mounted);
+			return MeasureClipSeconds(clips.Walk ?? clips.Idle);
+		}
+
+		/// <summary>The clip pair an impostor key's frames are captured from / played at.</summary>
+		private static FakeAgent.DefaultClips ResolveImpostorClips(FakeAgent fake, AllianceData.CharacterDefinition character, int equipmentSeed, bool mounted)
+		{
+			if (mounted)
+			{
+				// The capture model carries its own mount; a runtime Lod2 fake resolves the mount from its roster.
+				if (fake._tier != FakeAgent.FakeAgentTier.Lod2Impostor)
+					return fake._seatedOnMount && fake._mountedClips.HasValue ? fake._mountedClips.Value.Mount : ResolveBodyClipSet(fake);
+				AllianceData.MonsterDefinition mountMonster = ResolveRosterMountMonster(character, equipmentSeed);
+				if (mountMonster != null)
+					return ResolveMountedClips(mountMonster.ActionSetId, fake._bodyActionSetId, mountMonster.MonsterUsage).Mount;
+			}
+			return ResolveBodyClipSet(fake);
+		}
+
+		private static FakeAgent.DefaultClips ResolveBodyClipSet(FakeAgent fake) =>
+			fake._bodyClips ?? ResolveBodyClips(fake._bodyActionSetId ?? FakeAgent.HumanActionSet);
+
+		private static AllianceData.MonsterDefinition ResolveRosterMountMonster(AllianceData.CharacterDefinition character, int equipmentSeed)
 		{
 			try
 			{
-				string clip;
-				if (fake._seatedOnMount && fake._mountedClips.HasValue)
-				{
-					FakeAgent.DefaultClips mount = fake._mountedClips.Value.Mount;
-					clip = mount.Walk ?? mount.Idle;
-				}
-				else
-				{
-					FakeAgent.DefaultClips clips = fake._bodyClips ?? FakeAgentHelper.ResolveBodyClips(FakeAgent.HumanActionSet);
-					clip = clips.Walk ?? clips.Idle;
-				}
-				if (string.IsNullOrEmpty(clip)) return 0f;
+				if (character.SelectResolvedRoster(equipmentSeed).TryGetValue((int)EquipmentIndex.ArmorItemEndSlot, out AllianceData.ItemDefinition mountItem)
+					&& mountItem != null && mountItem.Kind == AllianceData.ItemKind.Mount)
+					return AllianceData.Instance.GetMonster(mountItem.MountMonsterId);
+			}
+			catch (Exception ex)
+			{
+				Log($"[FakeAgent] mount clip resolution failed ({ex.Message}).", LogLevel.Debug);
+			}
+			return null;
+		}
+
+		private static float MeasureClipSeconds(string clip)
+		{
+			if (string.IsNullOrEmpty(clip)) return 0f;
+			try
+			{
 				return MBAnimation.GetAnimationDuration(clip);
 			}
 			catch (Exception ex)
 			{
-				Log($"{fake}: reading the capture walk duration failed ({ex.Message}).", LogLevel.Debug);
+				Log($"[FakeAgent] reading the clip duration of '{clip}' failed ({ex.Message}).", LogLevel.Debug);
 				return 0f;
 			}
 		}

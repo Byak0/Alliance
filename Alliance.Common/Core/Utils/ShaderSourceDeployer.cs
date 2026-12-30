@@ -23,11 +23,9 @@ namespace Alliance.Common.Core.Utils
 					Log($"['{currentModuleName}'] module has no shader sources.", LogLevel.Debug);
 					return;
 				}
-				if (CopyChangedSources(moduleSourcesDir, PathHelper.GetShaderSourcesPath()))
-				{
-					Log($"['{currentModuleName}'] updated shader sources.", LogLevel.Debug);
-					return;
-				}
+				if (!CopyChangedSources(moduleSourcesDir, PathHelper.GetShaderSourcesPath())) return;
+				Log($"['{currentModuleName}'] updated shader sources.", LogLevel.Debug);
+				ClearShaderCache();
 			}
 			catch (Exception ex)
 			{
@@ -35,22 +33,38 @@ namespace Alliance.Common.Core.Utils
 			}
 		}
 
-		/// <summary>Copies every module source file missing from or differing in the engine folder.
-		/// Returns true once a folder had sources (first carrier wins - the copies are identical).</summary>
+		/// <summary>Copies every module source file missing from or differing in the engine folder;
+		/// returns true when at least one source file changed.</summary>
 		private static bool CopyChangedSources(string moduleSourcesDir, string engineSourcesDir)
 		{
-			bool found = false;
+			bool changed = false;
 			foreach (string sourceFile in Directory.GetFiles(moduleSourcesDir, "*", SearchOption.AllDirectories))
 			{
-				found = true;
 				string relative = sourceFile.Substring(moduleSourcesDir.Length + 1);
 				string engineFile = Path.Combine(engineSourcesDir, relative);
 				if (FilesIdentical(sourceFile, engineFile)) continue;
 				Directory.CreateDirectory(Path.GetDirectoryName(engineFile));
 				File.Copy(sourceFile, engineFile, overwrite: true);
+				changed = true;
 				Log($"[ShaderSourceDeployer] published '{relative}'.", LogLevel.Debug);
 			}
-			return found;
+			return changed;
+		}
+
+		/// <summary>The engine shader cache is keyed on shader names, not include content: a changed source must invalidate it.</summary>
+		private static void ClearShaderCache()
+		{
+			string cacheDir = PathHelper.GetShaderCachePath();
+			try
+			{
+				if (!Directory.Exists(cacheDir)) return;
+				Directory.Delete(cacheDir, recursive: true);
+				Log($"[ShaderSourceDeployer] cleared shader cache '{cacheDir}'.", LogLevel.Debug);
+			}
+			catch (Exception ex)
+			{
+				Log($"[ShaderSourceDeployer] Failed to clear shader cache '{cacheDir}' : {ex.Message}", LogLevel.Warning);
+			}
 		}
 
 		private static bool FilesIdentical(string a, string b)

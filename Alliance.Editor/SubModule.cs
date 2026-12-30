@@ -12,10 +12,14 @@ using Alliance.Common.Utilities;
 using Alliance.Editor.GameModes.Story.Utilities;
 using Alliance.Editor.GameModes.Story.Views;
 using Alliance.Editor.Patch;
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using TaleWorlds.InputSystem;
+using TaleWorlds.Library;
 using TaleWorlds.Localization;
+using TaleWorlds.ModuleManager;
 using TaleWorlds.MountAndBlade;
 using static Alliance.Common.Utilities.Logger;
 using Path = System.IO.Path;
@@ -81,7 +85,7 @@ namespace Alliance.Editor
 				5002,
 				delegate
 				{
-					ImpostorBakeTrigger.StartManual();
+					PromptImpostorBake();
 				},
 				() => (false, null),
 				null,
@@ -114,6 +118,39 @@ namespace Alliance.Editor
 			{
 				OpenScenarioEditor();
 			}
+		}
+
+		private void PromptImpostorBake()
+		{
+			if (ImpostorBakeTrigger.BakeRunning) return;
+			InformationManager.ShowInquiry(new InquiryData(
+				"Bake Impostors",
+				"",
+				true, true,
+				"Rebake everything",
+				"Bake missing textures",
+				delegate { RebakeAllImpostors(); },
+				delegate { ImpostorBakeTrigger.StartManual(); },
+				"", 0f, null, null, null), false, false);
+		}
+
+		private void RebakeAllImpostors()
+		{
+			if (ImpostorBakeTrigger.BakeRunning) return;
+			string impostorDir = Path.Combine(ModuleHelper.GetModuleFullPath(Common.SubModule.CurrentModuleName), "Impostors");
+			try
+			{
+				if (Directory.Exists(impostorDir)) Directory.Delete(impostorDir, recursive: true);
+				Directory.CreateDirectory(impostorDir);
+				Log($"[ImpostorBake] cleared '{impostorDir}' for a full re-bake.", LogLevel.Warning);
+			}
+			catch (Exception ex)
+			{
+				Log($"[ImpostorBake] failed to clear '{impostorDir}' ({ex.Message}) - rebake cancelled.", LogLevel.Error);
+				return;
+			}
+			FakeImpostorCache.OnMissionEnded();
+			ImpostorBakeTrigger.StartManual();
 		}
 
 		private void OpenScenarioEditor()

@@ -98,7 +98,8 @@ namespace Alliance.Common.Core.FakeArmy
 		internal GameEntity _impostorMeshSource;
 		/// <summary>Atlas tile args currently applied to the impostor mesh (-1 = none yet).</summary>
 		internal int _impostorArgsView = -1;
-		internal int _impostorArgsPose = -1;
+		internal int _impostorArgsFrame = -1;
+		internal int _impostorArgsAnimation = -1;
 		/// <summary>Camera yaw the impostor body was last rotated to (camera-facing pivot).</summary>
 		internal float _impostorBodyYaw = 999f;
 		internal bool _impostorYawValid;
@@ -109,9 +110,9 @@ namespace Alliance.Common.Core.FakeArmy
 		private static readonly System.Diagnostics.Stopwatch _pivotWatch = new System.Diagnostics.Stopwatch();
 		public static double PivotTotalMs { get; private set; }
 		public static void ResetPivotTotal() => PivotTotalMs = 0;
-		/// <summary>Walk cycle seconds and lockstep offset, cached at impostor generation.</summary>
+		/// <summary>Walk clip duration and lockstep phase offset, cached at impostor generation.</summary>
 		internal float _walkCycleSecondsCached = 1f;
-		internal int _walkFrameOffsetCached;
+		internal int _impostorFrameOffset;
 		internal bool _headingCacheDirty = true;
 		internal float _cachedHeadingYaw;
 		internal Vec3 _moveDirection;
@@ -471,7 +472,8 @@ namespace Alliance.Common.Core.FakeArmy
 				for (int i = 0; i < _body.MultiMeshComponentCount; i++)
 					_body.GetMetaMesh(i)?.SetVisibilityMask(0);
 				_impostorArgsView = -1;
-				_impostorArgsPose = -1;
+				_impostorArgsFrame = -1;
+				_impostorArgsAnimation = -1;
 				_impostorYawValid = false;
 				_body = null;
 				_batched = false;
@@ -500,7 +502,8 @@ namespace Alliance.Common.Core.FakeArmy
 			_impostorMaterial = null;
 			_impostorBaseWidth = 0f;
 			_impostorArgsView = -1;
-			_impostorArgsPose = -1;
+			_impostorArgsFrame = -1;
+			_impostorArgsAnimation = -1;
 			_impostorBodyYaw = 999f;
 			_impostorYawValid = false;
 			_pooledVisualsKey = null;
@@ -851,7 +854,7 @@ namespace Alliance.Common.Core.FakeArmy
 					{
 						FakeAgentImpostor.TryBatchJoin(this);
 					}
-					// Else: the next RefreshImpostorView applies the idle tile.
+					// Else: the next RefreshImpostorView switches to the idle atlas.
 				}
 			}
 #endif

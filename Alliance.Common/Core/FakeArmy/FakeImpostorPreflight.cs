@@ -96,11 +96,12 @@ namespace Alliance.Common.Core.FakeArmy
 			}
 		}
 
-		/// <summary>The same completeness test as FakeImpostorCache.TryServeFromPersistedAlpha.</summary>
+		/// <summary>The same completeness test as FakeImpostorCache.TryServeFromPersistedAtlases: both animation PNGs and the frame sidecar.</summary>
 		private static bool IsMissing(BakeRequest request)
 		{
-			string alphaPath = FakeImpostorFiles.AlphaPath(request.Key);
-			return !FakeImpostorFiles.IsCompletePng(alphaPath) || !FakeImpostorFiles.TryLoadFrameHeight(request.Key, out _);
+			return !FakeImpostorFiles.IsCompleteAtlas(request.Key, ImpostorAnimation.Idle)
+				|| !FakeImpostorFiles.IsCompleteAtlas(request.Key, ImpostorAnimation.Walk)
+				|| !FakeImpostorFiles.TryLoadFrameHeight(request.Key, out _);
 		}
 	}
 }
